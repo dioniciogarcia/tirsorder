@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.10"
+APP_VERSION = "3.11"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -145,6 +145,7 @@ def strip_style_from_name(name, style):
 ONE_SIZE_TOKENS = {
     "ONE SIZE", "ONESIZE", "ONE-SIZE", "ONE SIZE FITS ALL", "ONE SIZE FITS MOST",
     "O/S", "OS", "OSFA", "OSFM", "OSFM.", "ONE", "UNI", "UNISIZE", "UNIVERSAL", "NO SIZE",
+    "TU", "T.U.", "T/U", "TAILLE UNIQUE", "TAGLIA UNICA", "UNICA", "TALLA UNICA",
 }
 
 ALPHA_RANK = {
@@ -727,7 +728,12 @@ FIELD_SYNONYMS = OrderedDict([   # the order inside each list = priority
     ("COLOR CODE", ["color code", "colour code", "color no", "color number", "color #", "clr code",
                     "vendor color code"]),
     ("SIZE", ["all sizes grouped together", "sizes", "size", "size range", "size scale", "size run", "size offer",
-              "sizing", "available sizes", "size notes", "size description"]),
+              "sizing", "available sizes", "size notes", "size description", "open sizes", "open seizes",
+              "open size", "sizes open", "size open"]),
+    ("CATEGORY", ["category", "product category", "categories", "category name"]),
+    ("SUBCATEGORY", ["subcategory", "sub category", "subcategories", "family", "product family", "product type",
+                     "sub category name"]),
+    ("GENDER", ["gender", "sex"]),
     ("LINESHEET SEPARATOR", ["linesheet separator", "linesheet separator name", "line sheet separator",
                              "line sheet separator name"]),
     ("DELIVERY MONTH", ["delivery month", "available month", "delivery bucket", "deliv", "sub delivery",
@@ -753,13 +759,19 @@ FIELD_SYNONYMS = OrderedDict([   # the order inside each list = priority
     ("PRICE CURRENCY", ["wholesale currency", "wholesale currency 1", "price currency", "currency"]),
     ("PRICE TYPE LABEL", ["price type label", "price type label 1"]),
     ("RETAIL CURRENCY", ["retail currency", "retail currency 1"]),
-    ("WHOLESALE USD", ["wholesale usd", "usd wholesale", "wsp usd", "whsl usd"]),
-    ("RETAIL USD", ["retail usd", "usd retail", "rrp usd", "msrp usd"]),
+    ("WHOLESALE USD", ["wholesale usd", "usd wholesale", "wsp usd", "whsl usd", "us cost", "usd cost", "cost usd",
+                       "us wholesale", "us wsp", "wholesale us"]),
+    ("RETAIL USD", ["retail usd", "usd retail", "rrp usd", "msrp usd", "us srp", "usd srp", "srp usd", "us msrp",
+                    "us retail", "us rrp", "retail us"]),
 ])
 for _cur in ("AUD", "EUR", "GBP", "CAD"):
     _c = _cur.lower()
-    FIELD_SYNONYMS["WHOLESALE " + _cur] = [f"wholesale {_c}", f"{_c} wholesale", f"wsp {_c}", f"cost {_c}"]
-    FIELD_SYNONYMS["RETAIL " + _cur] = [f"retail {_c}", f"{_c} retail", f"rrp {_c}", f"msrp {_c}"]
+    FIELD_SYNONYMS["WHOLESALE " + _cur] = [f"wholesale {_c}", f"{_c} wholesale", f"wsp {_c}", f"cost {_c}",
+                                           f"{_c} cost", f"{_c} wsp"]
+    FIELD_SYNONYMS["RETAIL " + _cur] = [f"retail {_c}", f"{_c} retail", f"rrp {_c}", f"msrp {_c}",
+                                        f"{_c} srp", f"srp {_c}", f"{_c} msrp", f"{_c} rrp"]
+FIELD_SYNONYMS["RETAIL CAD"] += ["cas srp", "ca srp", "cdn srp", "cdn retail"]     # 'CAS SRP' typo in Givenchy files
+FIELD_SYNONYMS["WHOLESALE CAD"] += ["ca cost", "cdn cost", "cdn wholesale"]
 FIELD_SYNONYMS["RETAIL NZD"] = ["retail nzd", "nzd retail", "rrp nzd", "msrp nzd"]
 
 _CUR_WORDS = ["usd", "aud", "eur", "gbp", "cad", "nzd", "jpy", "hkd", "currency", "total", "type", "label"]
@@ -775,6 +787,9 @@ FIELD_EXCLUDE = {
     "WHOLESALE PRICE": _CUR_WORDS + ["retail"],
     "RETAIL PRICE": _CUR_WORDS + ["wholesale"],
     "PRICE CURRENCY": ["retail", "id"],
+    "CATEGORY": ["sub", "id", "code"],
+    "SUBCATEGORY": ["id", "code", "color", "colour"],
+    "GENDER": ["id", "code"],
 }
 NO_SUBSTRING = {"SEASON", "SEASON YEAR", "LINESHEET NAME", "LINESHEET SEPARATOR", "DELIVERY MONTH", "PRICE TYPE LABEL", "RETAIL CURRENCY"}
 
@@ -795,6 +810,9 @@ MAP_FIELDS = [   # (internal key, label shown in the window)
     ("FABRIC DESCRIPTION", "Fabric Description"),
     ("US COUNTRY OF SOURCING", "Country of Sourcing"),
     ("DEPARTMENT", "Department"),
+    ("CATEGORY", "Category"),
+    ("SUBCATEGORY", "Subcategory"),
+    ("GENDER", "Gender"),
     ("WHOLESALE PRICE", "Wholesale price (amount)"),
     ("RETAIL PRICE", "Retail price (amount)"),
     ("PRICE CURRENCY", "Wholesale currency (column)"),
@@ -881,7 +899,7 @@ def guess_link_columns(labels):
     for i, l in enumerate(labels):
         if "swatch" in l.lower() or re.search(r"\bid\b|filename", l, re.I):
             continue
-        if re.search(r"image.*(url|link)|photo|picture|\bimg\b|\burl\b", l, re.I):
+        if re.search(r"image.*(url|link|lookup|path|src)|photo|picture|\bimg\b|\burl\b|\blink\b", l, re.I):
             m = re.search(r"(\d+)\D*$", l)
             found.append((int(m.group(1)) if m else 0, i))
     return [i for _n, i in sorted(found)]
@@ -891,11 +909,30 @@ def guess_link_column(labels):
     """Best column of image links: a '... Image URL_1' style column, never swatches."""
     def ok(l):
         return "swatch" not in l.lower()
-    for pat in (r"image.*url", r"url", r"image.*link|photo|picture|img"):
+    for pat in (r"image.*url", r"url", r"image.*(link|lookup|path|src)|photo|picture|img|\blink\b"):
         for i, l in enumerate(labels):
             if ok(l) and re.search(pat, l, re.I) and not re.search(r"\bid\b|filename", l, re.I):
                 return i
     return None
+
+
+_IMG_URL_RE = re.compile(r"https?://\S+?\.(?:jpe?g|png|gif|webp|tiff?|bmp)(?:[?#]\S*)?$", re.I)
+
+
+def link_columns_by_content(rows, header_row, ncols=None):
+    """Columns whose cells hold web links (best first), found by looking at the data itself:
+    used when the column name does not say 'image url' (e.g. Givenchy 'IMAGE LOOKUP')."""
+    data = rows[header_row:header_row + 60] if rows else []
+    score = {}
+    for r in data:
+        for i, v in enumerate(r[:ncols] if ncols else r):
+            if isinstance(v, str) and re.match(r"\s*(https?://|www\.)", v, re.I):
+                u = v.strip()
+                pts = 3 if _IMG_URL_RE.search(u) else 1
+                if re.search(r"/\.(?:jpe?g|png|gif|webp)$", u, re.I):   # empty name: 'https://site/.png'
+                    pts = 0
+                score[i] = score.get(i, 0) + pts
+    return [i for i, sc in sorted(score.items(), key=lambda kv: -kv[1]) if sc >= 2]
 
 
 SIZE_VALUE_RE = re.compile(r"^\W*D?\s*SIZE[\s_#.\-]*(\d{1,2})\s*$", re.I)
@@ -1404,8 +1441,33 @@ class Result:
         self.no_sizes = False      # True for a brand profile without SIZE columns (e.g. Gucci keeps SIZE SCALE as text)
 
 
+def fill_key_fields(res, L):
+    """The key NuORDER fields can never be empty: no size -> OS, no color -> NA, no name -> the style number."""
+    n_os = n_na = n_name = 0
+    has_color = "COLOR" in res.headers
+    has_name = "NAME" in res.headers
+    for r in res.rows:
+        v = r["values"]
+        if not getattr(res, "no_sizes", False) and not r.get("sizes"):
+            r["sizes"] = ["OS"]
+            n_os += 1
+        if has_color and v.get("COLOR") in (None, ""):
+            v["COLOR"] = "NA"
+            n_na += 1
+        if has_name and v.get("NAME") in (None, "") and v.get("STYLE NUMBER") not in (None, ""):
+            v["NAME"] = v["STYLE NUMBER"]
+            n_name += 1
+    if n_os:
+        L(f"{n_os} product(s) without sizes: SIZE 1 = OS.")
+    if n_na:
+        L(f"{n_na} product(s) without a color: COLOR = NA.")
+    if n_name:
+        L(f"{n_name} product(s) without a name: NAME = their Style Number.")
+
+
 def validate_rows(res, L):
     """The six key NuORDER fields + duplicates, reported in the log."""
+    fill_key_fields(res, L)
     keys = ["NAME", "STYLE NUMBER", "SEASON", "COLOR", "SIZE 1"]
     if "BRAND_ID" in res.headers:
         keys.append("BRAND_ID")
@@ -1469,8 +1531,27 @@ def generic_result(cfg, ctx, L, progress, stop):
             v = merged.get((r, idx + 1))
         return v
 
+    # ship dates written above the table (JOOR orders: 'Start Ship: 06/01/2027' / 'Complete: 06/30/2027')
+    top_from = top_until = None
+    above = ""
+    if cfg["header_row"] > 1:
+        above = " | ".join(clean_text(c.value) for row in ws.iter_rows(min_row=1, max_row=cfg["header_row"] - 1)
+                           for c in row if not is_blank(c.value))
+    title_season = season_code_from_text(above) if above else ""
+    if len(title_season) < 4:                  # 'FALL 27', 'FW27' ... (a lone 'F27' is too vague)
+        title_season = ""
+    if above and not any(M.get(k) is not None for k in ("AVAILABLE FROM", "AVAILABLE UNTIL", "DELIVERY")):
+        m1 = re.search(r"(?:start\s*ship|ship\s*start|ship\s*date|delivery\s*from)\s*(?:date)?\s*:?\s*([^|]+)", above, re.I)
+        m2 = re.search(r"(?:complete|cancel|end\s*ship|ship\s*end|delivery\s*to)\s*(?:date)?\s*:?\s*([^|]+)", above, re.I)
+        d1 = parse_dates(m1.group(1), default_year) if m1 else []
+        d2 = parse_dates(m2.group(1), default_year) if m2 else []
+        top_from = d1[0] if d1 else None
+        top_until = d2[0] if d2 else None
+        if top_from or top_until:
+            L(f"Ship dates found above the table: {top_from or '-'} to {top_until or '-'}.")
+
     groups = OrderedDict()
-    skipped = 0
+    skipped = junk = 0
     total = max(last_row - cfg["header_row"], 1)
     for n, cells in enumerate(ws.iter_rows(min_row=cfg["header_row"] + 1, max_row=last_row, max_col=ncols)):
         r = cfg["header_row"] + 1 + n
@@ -1483,14 +1564,29 @@ def generic_result(cfg, ctx, L, progress, stop):
         style = clean_code(getv(cells, r, "STYLE NUMBER"))
         color = clean_text(getv(cells, r, "COLOR"))
         if not style:
+            if any(isinstance(c.value, str) and re.match(r"\s*(grand\s+)?(sub)?total\b", c.value, re.I) for c in cells):
+                L(f"Row {r}: 'Total' row - the product table ends here (order totals, contacts and links below are ignored).")
+                break
             skipped += 1
             continue
+        if (re.search(r"@\w|https?://|www\.|\d{1,2}/\d{1,2}/\d{2,4}\s+\d{1,2}:\d{2}", style)
+                or re.fullmatch(r"\+?1?[\s.\-]?\(?\d{3}\)?[\s.\-]\d{3}[\s.\-]\d{4}", style)):
+            junk += 1                          # phone numbers, e-mails, links, time stamps under the table
+            continue
+        if M.get("COLOR CODE") is None:        # '201-DARK BROWN' -> code 201 + DARK BROWN
+            mcc = re.match(r"^(\d{2,4})\s*[-–]\s*(\S.*)$", color)
+            cc_split = mcc.group(1) if mcc else ""
+            if mcc:
+                color = mcc.group(2).strip()
+        else:
+            cc_split = ""
         key = (style.upper(), color.upper())
         rec = groups.get(key)
         if rec is None:
             rec = groups[key] = dict(
                 style=style, name="", color=color, color_code="", avail_from=None, avail_until=None,
                 fabric="", coo="", dept="", linesheet="", separator="", season_txt="", delivery_month="",
+                category="", subcategory="", gender="", pic_name="",
                 prices={}, gprices={},
                 sizes=[], links=[], rows=[], has_pics=False)
         rec["rows"].append(r)
@@ -1500,7 +1596,12 @@ def generic_result(cfg, ctx, L, progress, stop):
                 rec[attr] = val
 
         fill("name", clean_text(getv(cells, r, "NAME")))
-        fill("color_code", clean_code(getv(cells, r, "COLOR CODE")))
+        fill("color_code", clean_code(getv(cells, r, "COLOR CODE")) or cc_split)
+        fill("category", clean_text(getv(cells, r, "CATEGORY")))
+        fill("subcategory", clean_text(getv(cells, r, "SUBCATEGORY")))
+        fill("gender", clean_text(getv(cells, r, "GENDER")))
+        if cfg.get("name_col") is not None and cfg["name_col"] < len(cells):
+            fill("pic_name", clean_code(cells[cfg["name_col"]].value))
         fill("fabric", clean_fabric(getv(cells, r, "FABRIC DESCRIPTION")))
         fill("coo", clean_country(getv(cells, r, "US COUNTRY OF SOURCING")))
         fill("dept", clean_text(getv(cells, r, "DEPARTMENT")))
@@ -1530,8 +1631,8 @@ def generic_result(cfg, ctx, L, progress, stop):
                 d_from = d_win[:1]
             if not d_until and len(d_win) >= 2:
                 d_until = d_win[1:2]
-        fill("avail_from", d_from[0] if d_from else None)
-        fill("avail_until", d_until[0] if d_until else None)
+        fill("avail_from", d_from[0] if d_from else top_from)
+        fill("avail_until", d_until[0] if d_until else top_until)
 
         for pf in PRICE_ORDER:
             val = parse_number(getv(cells, r, pf))
@@ -1579,7 +1680,8 @@ def generic_result(cfg, ctx, L, progress, stop):
                     if u not in rec["links"]:
                         rec["links"].append(u)
 
-    L(f"Found {len(groups)} unique Style x Color products ({skipped} rows without a style number ignored).")
+    L(f"Found {len(groups)} unique Style x Color products ({skipped} rows without a style number ignored)."
+      + (f" {junk} row(s) with contact details / links instead of a style number were ignored." if junk else ""))
     if not groups:
         raise UserError("No products were found. Check the Header row number and the Style Number column.")
 
@@ -1597,7 +1699,8 @@ def generic_result(cfg, ctx, L, progress, stop):
         if rec.get("season_joor"):
             rec["season"] = season_full(rec["season_txt"], default_year)
         else:
-            rec["season"] = rec["season_txt"] or cfg["season"] or season_code_from_text(os.path.basename(path))
+            rec["season"] = (rec["season_txt"] or cfg["season"] or title_season
+                             or season_code_from_text(os.path.basename(path)))
         rec["linesheet"] = override or rec["linesheet"] or default_ls
         if rec.get("sep_conflict"):
             conflicts.append(rec["style"])
@@ -1633,7 +1736,7 @@ def generic_result(cfg, ctx, L, progress, stop):
     if M.get("LINESHEET SEPARATOR") is not None:
         headers.append("LINESHEET SEPARATOR")
     headers += ["STYLE NUMBER", "NAME"]
-    for key in ("FABRIC DESCRIPTION", "US COUNTRY OF SOURCING", "DEPARTMENT"):
+    for key in ("FABRIC DESCRIPTION", "US COUNTRY OF SOURCING", "DEPARTMENT", "CATEGORY", "SUBCATEGORY", "GENDER"):
         if M.get(key) is not None:
             headers.append(key)
     headers += ["US VENDOR CURRENCY", "COLOR", "COLOR CODE", "AVAILABLE FROM", "AVAILABLE UNTIL"]
@@ -1648,6 +1751,7 @@ def generic_result(cfg, ctx, L, progress, stop):
             "STYLE NUMBER": rec["style"], "NAME": rec["name"],
             "FABRIC DESCRIPTION": rec["fabric"], "US COUNTRY OF SOURCING": rec["coo"],
             "DEPARTMENT": rec["dept"], "US VENDOR CURRENCY": rec["currency"], "COLOR": rec["color"],
+            "CATEGORY": rec["category"], "SUBCATEGORY": rec["subcategory"], "GENDER": rec["gender"],
             "DELIVERY MONTH": rec["delivery_month"],
             "COLOR CODE": rec["color_code"], "SEASON": rec["season"], "BRAND_ID": rec["brand_id"],
             "AVAILABLE FROM": format_date(rec["avail_from"], cfg["date_format"]),
@@ -1655,9 +1759,13 @@ def generic_result(cfg, ctx, L, progress, stop):
         }
         vals.update(rec["prices"])
         res.rows.append({"values": vals, "sizes": rec["sizes"]})
+        rec["pic_name"] = rec["pic_name"] or rec["brand_id"]
+    if cfg.get("name_col") is not None:
+        lab = labels[cfg["name_col"]] if cfg["name_col"] < len(labels) else "?"
+        L(f"Images are named with the column '{lab}' (BRAND_ID where it is empty).")
 
     if cfg.get("extract_pictures"):
-        row_to_name = {r: rec["brand_id"] for rec in records for r in rec["rows"]}
+        row_to_name = {r: rec["pic_name"] for rec in records for r in rec["rows"]}
         if extract_row_pictures(path, cfg["sheet"], row_to_name, ctx, L):
             for rec in records:
                 rec["has_pics"] = True
@@ -3092,7 +3200,8 @@ def auto_file_settings(path, profiles):
     sc = detect_size_columns(labels)
     st.update(header_row=h, labels=labels, mapping={k: guess.get(k) for k, _ in MAP_FIELDS},
               size_mode="matrix" if len(sc) >= 3 else "single", size_cols=sc,
-              size_value_cols=detect_size_value_columns(labels), link_col=default_link_choice(labels))
+              size_value_cols=detect_size_value_columns(labels), link_col=default_link_choice(labels, rows, h),
+              name_col=None)
     st["more_sheets"] = same_layout_sheets(path, sheet, labels, h)
     return st
 
@@ -3117,11 +3226,15 @@ def same_layout_sheets(path, sheet, labels, header_row):
     return out
 
 
-def default_link_choice(labels):
+def default_link_choice(labels, rows=None, header_row=1):
     cols = guess_link_columns(labels)
     if len(cols) > 1:
         return "ALL"
-    return cols[0] if cols else guess_link_column(labels)
+    by_name = cols[0] if cols else guess_link_column(labels)
+    by_data = link_columns_by_content(rows, header_row, len(labels)) if rows else []
+    if by_name is not None and (not rows or by_name in by_data or not by_data):
+        return by_name
+    return by_data[0] if by_data else by_name
 
 
 def link_cols_of(st):
@@ -3154,7 +3267,7 @@ def file_job(st, opts, profiles):
                 brand_source=opts.get("brand_source", "name"), brand_upper=opts.get("brand_upper", True),
                 price_currency=opts.get("price_currency", "AUTO"),
                 download=bool(opts.get("download", True) and link_cols_of(st)),
-                link_cols=link_cols_of(st))
+                link_cols=link_cols_of(st), name_col=st.get("name_col"))
     return base
 
 
@@ -4357,11 +4470,12 @@ def download_images(records, ctx, L, stop):
         if not rec["links"]:
             no_link += 1
             continue
-        key = safe_filename(rec["brand_id"]).upper()
+        base = rec.get("pic_name") or rec["brand_id"]
+        key = safe_filename(base).upper()
         for url in rec["links"]:
             n = ctx["pic_count"].get(key, 0) + 1
             ctx["pic_count"][key] = n
-            tasks.append((rec["brand_id"], f"{safe_filename(rec['brand_id'])}_{n:02d}", url))
+            tasks.append((rec["brand_id"], f"{safe_filename(base)}_{n:02d}", url))
     L(f"Image download: {len(tasks)} link(s) for {len(records) - no_link} product(s) ({no_link} without a link).")
     if not tasks:
         return "Images: no links found."
@@ -5312,9 +5426,16 @@ if tk is not None:
             ttk.Checkbutton(f5, text="Download images from a column of links (when a link column is found)",
                             variable=self.v_download).grid(row=0, column=0, columnspan=3, sticky="w")
             ttk.Label(f5, text="Link column(s) of the selected file:").grid(row=1, column=0, sticky="w", pady=4, padx=(20, 0))
-            self.cb_link = ttk.Combobox(f5, state="readonly", width=40, values=[self.NONE])
+            lk = ttk.Frame(f5)
+            lk.grid(row=1, column=1, columnspan=2, sticky="w", padx=6)
+            self.cb_link = ttk.Combobox(lk, state="readonly", width=34, values=[self.NONE])
             self.cb_link.set(self.NONE)
-            self.cb_link.grid(row=1, column=1, sticky="w", padx=6)
+            self.cb_link.pack(side="left")
+            ttk.Label(lk, text="   Name the images with:").pack(side="left")
+            self.NAME_DEFAULT = "BRAND_ID (default)"
+            self.cb_imgname = ttk.Combobox(lk, state="readonly", width=30, values=[self.NAME_DEFAULT])
+            self.cb_imgname.set(self.NAME_DEFAULT)
+            self.cb_imgname.pack(side="left", padx=6)
             ttk.Checkbutton(f5, text="Extract the pictures pasted into the Excel sheets (when found)",
                             variable=self.v_pics).grid(row=2, column=0, columnspan=3, sticky="w", pady=(6, 0))
             self.v_picinfo = tk.StringVar(value="")
@@ -5330,8 +5451,9 @@ if tk is not None:
                       style="Muted.TLabel", wraplength=W(880), justify="left").grid(row=6, column=0, columnspan=3, sticky="w", padx=(20, 0))
             ttk.Checkbutton(f5, text="Skip images that are already in the output folder", variable=self.v_skip).grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
             ttk.Label(f5, text="All images are saved in the 'Images' sub-folder as BRAND_ID_01, BRAND_ID_02 ... "
-                               "(Ferragamo: STYLE NUMBER_01 ...). Several link columns: link 1 = _01, link 2 = _02 ...",
-                      style="Muted.TLabel").grid(row=8, column=0, columnspan=3, sticky="w")
+                               "(Ferragamo: STYLE NUMBER_01 ...), or with the column chosen in 'Name the images with'. "
+                               "Several link columns: link 1 = _01, link 2 = _02 ...",
+                      style="Muted.TLabel", wraplength=W(880), justify="left").grid(row=8, column=0, columnspan=3, sticky="w")
             ttk.Label(f5, text="MaxMara PDF catalogs", style="Info.TLabel").grid(row=9, column=0, columnspan=3, sticky="w", pady=(14, 0))
             pr = ttk.Frame(f5)
             pr.grid(row=10, column=0, columnspan=3, sticky="w", pady=(4, 0))
@@ -5597,6 +5719,8 @@ if tk is not None:
             else:
                 i = self.cb_link.current() - self._link_offset
                 st["link_col"] = i if i >= 0 else None
+            j = self.cb_imgname.current() - 1
+            st["name_col"] = j if j >= 0 else None
 
         def load_state(self, path):
             st = self.states.get(path)
@@ -5626,7 +5750,7 @@ if tk is not None:
                         self.reload_columns(redetect=True, keep=False)
                     self.v_header.set(st.get("header_row", 1))
                     self.fill_widgets(st.get("labels", []), st.get("mapping", {}), st.get("size_mode", "single"),
-                                      st.get("size_cols", []), st.get("link_col"))
+                                      st.get("size_cols", []), st.get("link_col"), st.get("name_col"))
                     if st.get("labels") and st.get("mapping", {}).get("STYLE NUMBER") is None:
                         self.adv.set_open(True)
                         self.v_typeinfo.set(self.v_typeinfo.get() + "  -  Style Number column not found: please pick it below.")
@@ -5646,7 +5770,7 @@ if tk is not None:
             elif not show and self.adv.winfo_ismapped():
                 self.adv.pack_forget()
 
-        def fill_widgets(self, labels, mapping, size_mode, size_cols, link_col):
+        def fill_widgets(self, labels, mapping, size_mode, size_cols, link_col, name_col=None):
             self.labels = labels
             values = [self.NONE] + labels
             for key, cb in self.combos.items():
@@ -5663,6 +5787,11 @@ if tk is not None:
                 self.cb_link.set(labels[link_col])
             else:
                 self.cb_link.set(self.NONE)
+            self.cb_imgname.configure(values=[self.NAME_DEFAULT] + labels)
+            if isinstance(name_col, int) and name_col < len(labels):
+                self.cb_imgname.set(labels[name_col])
+            else:
+                self.cb_imgname.set(self.NAME_DEFAULT)
             self.lb_sizes.delete(0, "end")
             for l in labels:
                 self.lb_sizes.insert("end", l)
@@ -5695,7 +5824,8 @@ if tk is not None:
             guess = auto_map(labels)
             sc = detect_size_columns(labels)
             st.update(sheet=sheet, header_row=h, labels=labels, mapping={k: guess.get(k) for k, _ in MAP_FIELDS},
-                      size_mode="matrix" if len(sc) >= 3 else "single", size_cols=sc, link_col=guess_link_column(labels))
+                      size_mode="matrix" if len(sc) >= 3 else "single", size_cols=sc,
+                      link_col=default_link_choice(labels, rows, h), name_col=None)
             self.v_header.set(h)
             self.fill_widgets(labels, st["mapping"], st["size_mode"], sc, st["link_col"])
             iid = self._row_of(path)

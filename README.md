@@ -16,7 +16,16 @@ GitHub compiles the program by itself every time it changes. Download the newest
 
 ### How a new version is published
 1. Change `nuorder_client.py` and raise `APP_VERSION` (for example 3.5 → 3.6).
-2. Add a `### Version 3.10 - Gucci S73 layout
+2. Add a `### Version 3.11 - JOOR orders, Givenchy, image links
+- JOOR order exports (e.g. Shopbop orders): the product table ends at the "Total:" row, so phone numbers, e-mails, links and "Order last modified" lines are no longer read as products. Start Ship / Complete dates written above the table are used.
+- Image links are also found by looking at the cells (e.g. Givenchy "IMAGE LOOKUP"), not only by the column name.
+- New "Name the images with" option next to the link column: pick any column to name downloaded / extracted images (BRAND_ID by default).
+- New columns recognised: OPEN SIZES (also "OPEN SEIZES"), US COST, US SRP, CAD COST, CAD SRP (also "CAS SRP"), CATEGORY, SUBCATEGORY / FAMILY, GENDER. "TU" sizes = OS.
+- Colors like "201-DARK BROWN" are split into COLOR CODE 201 and COLOR DARK BROWN when there is no color code column.
+- A season written above the table (e.g. "FALL 27") is used.
+- Key fields are never empty: no sizes -> SIZE 1 = OS, no color -> NA, no name -> the Style Number.
+
+### Version 3.10 - Gucci S73 layout
 - Gucci linesheets with a single STYLE NUMBER column (no SMC / MATERIAL / COLOUR columns), WHOLESALE PRICE and RETAIL PRICE are now detected as Gucci.
 - MATERIAL CODE and COLOR CODE are taken from the style number (A00TH1 EY000 1000).
 - Ship windows like "15 APRIL 2027 - 31 AUG 2027" and size scales like "5-16 (HALF SIZES OFFERED BUT NO 5.5, 11.5 ...)" are handled.
