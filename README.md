@@ -16,7 +16,10 @@ GitHub compiles the program by itself every time it changes. Download the newest
 
 ### How a new version is published
 1. Change `nuorder_client.py` and raise `APP_VERSION` (for example 3.5 → 3.6).
-2. Add a `### Version 3.11 - JOOR orders, Givenchy, image links
+2. Add a `### Version 3.12 - CORE season
+- When no season can be found (column, title, file name or the Season box), SEASON is filled with CORE.
+
+### Version 3.11 - JOOR orders, Givenchy, image links
 - JOOR order exports (e.g. Shopbop orders): the product table ends at the "Total:" row, so phone numbers, e-mails, links and "Order last modified" lines are no longer read as products. Start Ship / Complete dates written above the table are used.
 - Image links are also found by looking at the cells (e.g. Givenchy "IMAGE LOOKUP"), not only by the column name.
 - New "Name the images with" option next to the link column: pick any column to name downloaded / extracted images (BRAND_ID by default).

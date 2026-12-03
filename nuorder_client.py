@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.11"
+APP_VERSION = "3.12"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -1442,8 +1442,10 @@ class Result:
 
 
 def fill_key_fields(res, L):
-    """The key NuORDER fields can never be empty: no size -> OS, no color -> NA, no name -> the style number."""
-    n_os = n_na = n_name = 0
+    """The key NuORDER fields can never be empty: no size -> OS, no color -> NA, no name -> the style number,
+    no season -> CORE."""
+    n_os = n_na = n_name = n_core = 0
+    has_season = "SEASON" in res.headers
     has_color = "COLOR" in res.headers
     has_name = "NAME" in res.headers
     for r in res.rows:
@@ -1457,12 +1459,17 @@ def fill_key_fields(res, L):
         if has_name and v.get("NAME") in (None, "") and v.get("STYLE NUMBER") not in (None, ""):
             v["NAME"] = v["STYLE NUMBER"]
             n_name += 1
+        if has_season and v.get("SEASON") in (None, ""):
+            v["SEASON"] = "CORE"
+            n_core += 1
     if n_os:
         L(f"{n_os} product(s) without sizes: SIZE 1 = OS.")
     if n_na:
         L(f"{n_na} product(s) without a color: COLOR = NA.")
     if n_name:
         L(f"{n_name} product(s) without a name: NAME = their Style Number.")
+    if n_core:
+        L(f"{n_core} product(s) without a season: SEASON = CORE.")
 
 
 def validate_rows(res, L):
