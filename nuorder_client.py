@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.14"
+APP_VERSION = "3.15"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -367,6 +367,9 @@ def detect_season_from_name(name):
 
 def sheet_linesheet_name(path, cfg):
     """File name + ' RP'; when one file holds several sheets: 'File - Sheet RP'."""
+    m = re.match(r"\s*PO\s*#\s*\S+", str(cfg.get("sheet") or ""), re.I)
+    if m:                                   # JOOR orders: the sheet is named after the order, 'PO# 20558429'
+        return linesheet_label(re.sub(r"\s+", " ", clean_text(cfg["sheet"])))
     base = default_linesheet_name(path)
     if cfg.get("multi_sheet") and cfg.get("sheet"):
         base = base[:-3] + " - " + clean_text(cfg["sheet"]) + " RP"
@@ -2316,6 +2319,9 @@ def identify_file(path, profiles):
             if _profile_matches(previews[sh], det):
                 return prof.get("label") or name, name, sh
     first = sheets[0] if sheets else None
+    po = [s_ for s_ in sheets if re.match(r"\s*PO\s*#", str(s_), re.I)]
+    if po:                                  # JOOR order exports: sheet 'PO# 20558429'
+        return "JOOR order", None, po[0]
     if first is not None:
         if first not in previews:
             try:
@@ -6010,6 +6016,13 @@ if tk is not None:
         def after_run(self, ok):
             if self.on_history_change:
                 self.on_history_change()
+            if ok and self.result_dir:              # open the cleaned Excel file right away
+                try:
+                    found = sorted(f_ for f_ in os.listdir(self.result_dir) if f_.endswith("_Processed.xlsx"))
+                except OSError:
+                    found = []
+                if found:
+                    open_folder(os.path.join(self.result_dir, found[0]))
 
         def reset(self):
             self.clear_files()

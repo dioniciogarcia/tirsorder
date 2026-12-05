@@ -16,7 +16,11 @@ GitHub compiles the program by itself every time it changes. Download the newest
 
 ### How a new version is published
 1. Change `nuorder_client.py` and raise `APP_VERSION` (for example 3.5 → 3.6).
-2. Add a `### Version 3.14 - JOOR orders recognised
+2. Add a `### Version 3.15 - JOOR order linesheets, open the result
+- JOOR order files (sheet named "PO# 20558429") are recognised by the sheet name and their linesheet is named after it: "PO# 20558429 RP".
+- When Clean Data & Images finishes, the cleaned Excel file (_Processed.xlsx) opens automatically.
+
+### Version 3.14 - JOOR orders recognised
 - JOOR order / PO exports (brand, PO Number, Start Ship / Complete on top, product table with Style Image) are now shown as "JOOR order" instead of "Unknown".
 
 ### Version 3.13 - JOOR upload template
