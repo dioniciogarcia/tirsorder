@@ -16,7 +16,13 @@ GitHub compiles the program by itself every time it changes. Download the newest
 
 ### How a new version is published
 1. Change `nuorder_client.py` and raise `APP_VERSION` (for example 3.5 → 3.6).
-2. Add a `### Version 3.12 - CORE season
+2. Add a `### Version 3.13 - JOOR upload template
+- JOOR upload / export files (Action Code, Style Name, Style Number, Color Name, Sizes, Wholesale Price 1 ...) are detected automatically.
+- STYLE NUMBER and NAME = Style Name, COLOR = Color Name, BRAND_ID = STYLE NUMBER_COLOR, sizes from the Sizes list, prices from Wholesale / Suggested Retail Price 1, Gender, Category1 / Category2, Season Name, ship dates when filled.
+- Notes left in cells ("REVISAR: ...") are removed and listed in the log to review. Rows with Action Code "Delete" are skipped.
+- Pictures are downloaded from Style Image 1, Style Image 2, Color Style Image and Color Swatch Image when those columns have links; the log says when they are empty.
+
+### Version 3.12 - CORE season
 - When no season can be found (column, title, file name or the Season box), SEASON is filled with CORE.
 
 ### Version 3.11 - JOOR orders, Givenchy, image links

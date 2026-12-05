@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.12"
+APP_VERSION = "3.13"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -1888,6 +1888,45 @@ BUILTIN_PROFILES = {
         "season": {"from": ["Cll.Nas."]},
         "pictures": {"extract": True, "name_from": "STYLE NUMBER"},
     },
+    "JOOR Upload": {
+        "name": "JOOR Upload", "label": "JOOR upload template", "brand": "", "version": 1,
+        "description": "JOOR bulk upload / export template: Action Code, Linesheet Name, Style Name, Style Number "
+                       "(style_color), Color Name, Sizes, Wholesale Price 1, Suggested Retail Price 1, Style Image 1 ...",
+        "detect": {"headers_all": ["Action Code", "Style Name", "Style Number", "Color Name", "Sizes",
+                                   "Wholesale Price 1", "Suggested Retail Price 1"]},
+        "row_key": ["Style Number"],
+        "skip_rows": {"Action Code": ["DELETE", "REMOVE", "DROP"]},
+        "linesheet_from": ["Linesheet Name"],
+        "strip_notes": True,
+        "columns": [
+            {"header": "LINESHEET NAME", "value": "{linesheet}"},
+            {"header": "STYLE NUMBER", "from": "Style Name"},
+            {"header": "NAME", "from": "Style Name"},
+            {"header": "DESCRIPTION", "from": "Description", "optional": True},
+            {"header": "FABRIC DESCRIPTION", "from": ["Materials", "Fabrication"], "clean": "fabric", "optional": True},
+            {"header": "US COUNTRY OF SOURCING", "from": "Country Of Origin", "clean": "country", "optional": True},
+            {"header": "DIVISION", "from": "Division Name", "optional": True},
+            {"header": "GENDER", "from": "Gender", "optional": True},
+            {"header": "CATEGORY", "from": "Category1", "optional": True},
+            {"header": "SUBCATEGORY", "from": "Category2", "optional": True},
+            {"header": "HEEL HEIGHT", "from": "Heel Height", "optional": True},
+            {"header": "COLOR", "from": "Color Name"},
+            {"header": "COLOR CODE", "from": "Color Code", "optional": True},
+            {"header": "AVAILABLE FROM", "date": "from", "optional": True},
+            {"header": "AVAILABLE UNTIL", "date": "until", "optional": True},
+            {"header": "US VENDOR CURRENCY", "from": "Price Type Currency 1", "optional": True},
+            {"header": "WHOLESALE USD", "from": "Wholesale Price 1", "number": True, "usd": True},
+            {"header": "RETAIL USD", "from": "Suggested Retail Price 1", "number": True, "usd": True},
+            {"header": "SIZES"},
+            {"header": "SEASON", "value": "{season}"},
+            {"header": "BRAND_ID", "join_out": ["STYLE NUMBER", "COLOR"], "sep": "_"},
+        ],
+        "sizes": {"mode": "scale_text", "from": "Sizes"},
+        "dates": {"window_from": ["Start Ship Date"], "until_from": ["End Ship Date"]},
+        "season": {"from": "Season Name"},
+        "pictures": {"extract": True, "name_from": "BRAND_ID",
+                     "links": ["Style Image 1", "Style Image 2", "Color Style Image", "Color Swatch Image"]},
+    },
     "Gucci Linesheet": {
         "name": "Gucci Linesheet", "label": "Gucci", "brand": "Gucci", "version": 3,
         "description": "Gucci linesheets with a title row (e.g. WOMEN'S SHOES FW27 GUCCI MAGGIO COLLECTION), a SHIP WINDOW "
@@ -2421,6 +2460,10 @@ def profile_result(cfg, ctx, L, progress, stop):
         date_year = year_from_season(file_season)
 
     groups = OrderedDict()
+    notes, skipped_rows = [], 0
+    skip_idx = [(idx(k_), {str(x).upper() for x in v_}) for k_, v_ in (prof.get("skip_rows") or {}).items()
+                if idx(k_) is not None]
+    link_idx = [idx(n_) for n_ in ((prof.get("pictures") or {}).get("links") or []) if idx(n_) is not None]
     total = max(last_row - hr, 1)
     for n, cells in enumerate(ws.iter_rows(min_row=hr + 1, max_row=last_row, max_col=len(labels))):
         r = hr + 1 + n
@@ -2429,6 +2472,16 @@ def profile_result(cfg, ctx, L, progress, stop):
             if stop.is_set():
                 raise UserError("Stopped by user.")
         vals = [c.value for c in cells]
+        if prof.get("strip_notes"):           # 'REVISAR: URIANA-04_BLACK' -> 'URIANA-04_BLACK' (a note left in the cell)
+            for k_, v_ in enumerate(vals):
+                if isinstance(v_, str):
+                    m_ = re.match(r"\s*(REVISAR|REVISE|CHECK|TBC|TBD|NOTE|NOTA)\s*:\s*(\S.*)$", v_, re.I)
+                    if m_:
+                        vals[k_] = m_.group(2)
+                        notes.append((r, m_.group(1).upper(), m_.group(2)))
+        if skip_idx and any(k_ < len(vals) and cell_text(vals[k_]).upper() in bad for k_, bad in skip_idx):
+            skipped_rows += 1
+            continue
         key = tuple(cell_text(vals[k]) if k < len(vals) else "" for k in key_idx)
         if not all(key) and alt_idx:          # e.g. no VPN on this row -> Style + Fabric + Color
             key = ("alt",) + tuple(cell_text(vals[k]) if k < len(vals) else "" for k in alt_idx)
@@ -2437,8 +2490,13 @@ def profile_result(cfg, ctx, L, progress, stop):
         g = groups.get(key)
         if g is None:
             g = groups[key] = {"values": {}, "pairs": [], "rows": [], "season": "", "dates": [], "until": [],
-                               "linesheet": ""}
+                               "linesheet": "", "links": []}
         g["rows"].append(r)
+        for k_ in link_idx:
+            if k_ < len(vals) and isinstance(vals[k_], str):
+                for u_ in re.findall(r"https?://[^\s,;|]+", vals[k_]):
+                    if u_ not in g["links"]:
+                        g["links"].append(u_)
         for c in columns:
             h = c["header"]
             if h in g["values"] or h in ("SIZES", "UPCS") or "value" in c or "date" in c or "join_out" in c:
@@ -2496,6 +2554,10 @@ def profile_result(cfg, ctx, L, progress, stop):
     if not groups:
         raise UserError("No products were found in this sheet.")
     L(f"Found {len(groups)} products (rows merged by {', '.join(k.split('#')[0] for k in key_cols)}).")
+    if skipped_rows:
+        L(f"{skipped_rows} row(s) marked to be deleted (Action Code) were skipped.")
+    for r_, word, rest in notes:
+        L(f"  CHECK row {r_}: the cell had the note '{word}:' in front of '{rest[:60]}' - removed, please review.")
 
     override = linesheet_label(cfg.get("linesheet_override"))
     default_ls = sheet_linesheet_name(path, cfg)
@@ -2561,7 +2623,8 @@ def profile_result(cfg, ctx, L, progress, stop):
             pic_name = pic.get("sep", "_").join(parts) if all(parts) else None
         else:
             pic_name = vals.get(pic.get("name_from", "STYLE NUMBER"))
-        res.rows.append({"values": vals, "sizes": sizes, "upcs": upcs, "src_rows": g["rows"], "pic_name": pic_name})
+        res.rows.append({"values": vals, "sizes": sizes, "upcs": upcs, "src_rows": g["rows"], "pic_name": pic_name,
+                         "links": g.get("links", [])})
     if usd_filled:
         L(f"{usd_filled} USD price cells hold the 0.01 placeholder (price missing or 0).")
     if prof.get("pdf") == "maxmara":
@@ -2587,6 +2650,14 @@ def profile_result(cfg, ctx, L, progress, stop):
         if pic.get("only_columns"):
             only = {idx(n_) + 1 for n_ in pic["only_columns"] if idx(n_) is not None}
         extract_row_pictures(path, sheet, row_to_name, ctx, L, only_columns=only)
+    if link_idx:
+        recs = [{"links": r_["links"], "brand_id": r_["pic_name"] or r_["values"].get("STYLE NUMBER") or "",
+                 "pic_name": r_["pic_name"]} for r_ in res.rows]
+        if not any(r_["links"] for r_ in recs):
+            L("Image links: the image columns (" + ", ".join(labels[k_] for k_ in link_idx)
+              + ") are empty in this file, so there are no pictures to download.")
+        elif cfg.get("download", True):
+            download_images(recs, ctx, L, stop)
     validate_rows(res, L)
     return res
 
@@ -3261,6 +3332,7 @@ def file_job(st, opts, profiles):
                 pdf_pictures=opts.get("pdf_pictures", True))
     if st.get("profile_name") and st["profile_name"] in profiles:
         base["profile"] = profiles[st["profile_name"]]
+        base["download"] = bool(opts.get("download", True))
         return base
     season = opts.get("season", "") or season_code_from_text(os.path.basename(st["path"]))
     try:
