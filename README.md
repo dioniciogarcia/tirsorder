@@ -16,7 +16,10 @@ GitHub compiles the program by itself every time it changes. Download the newest
 
 ### How a new version is published
 1. Change `nuorder_client.py` and raise `APP_VERSION` (for example 3.5 → 3.6).
-2. Add a `### Version 3.13 - JOOR upload template
+2. Add a `### Version 3.14 - JOOR orders recognised
+- JOOR order / PO exports (brand, PO Number, Start Ship / Complete on top, product table with Style Image) are now shown as "JOOR order" instead of "Unknown".
+
+### Version 3.13 - JOOR upload template
 - JOOR upload / export files (Action Code, Style Name, Style Number, Color Name, Sizes, Wholesale Price 1 ...) are detected automatically.
 - STYLE NUMBER and NAME = Style Name, COLOR = Color Name, BRAND_ID = STYLE NUMBER_COLOR, sizes from the Sizes list, prices from Wholesale / Suggested Retail Price 1, Gender, Category1 / Category2, Season Name, ship dates when filled.
 - Notes left in cells ("REVISAR: ...") are removed and listed in the log to review. Rows with Action Code "Delete" are skipped.

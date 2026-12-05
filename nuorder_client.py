@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.13"
+APP_VERSION = "3.14"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -2286,6 +2286,12 @@ def _is_joor(rows):
     return False
 
 
+def _is_joor_order(rows):
+    """A JOOR order / PO export: brand and order details on top, the product table below (ends at 'Total:')."""
+    txt = " ".join(str(v) for row in rows[:25] for v in row if isinstance(v, str)).lower()
+    return "po number" in txt and ("start ship" in txt or "joor" in txt or "order status" in txt)
+
+
 def identify_file(path, profiles):
     """'Data Identifier': returns (label, profile name or None, sheet to use)."""
     try:
@@ -2318,6 +2324,8 @@ def identify_file(path, profiles):
                 previews[first] = []
         if _is_joor(previews[first]):
             return "JOOR export", None, first
+        if _is_joor_order(previews[first]):
+            return "JOOR order", None, first
     return "Unknown (general rules)", None, first
 
 
@@ -3534,7 +3542,7 @@ def products_for_renaming(path, profiles, L, stop):
     Nothing is saved - a raw file is cleaned in memory only."""
     check_extension(path)
     label, prof, _sheet = identify_file(path, profiles)
-    if not ((prof and prof != "NuORDER Default Data") or label == "JOOR export"):
+    if not ((prof and prof != "NuORDER Default Data") or label in ("JOOR export", "JOOR order")):
         res = _processed_products(path, L)
         if res is not None:
             return [res]
