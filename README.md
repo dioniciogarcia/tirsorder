@@ -16,7 +16,14 @@ GitHub compiles the program by itself every time it changes. Download the newest
 
 ### How a new version is published
 1. Change `nuorder_client.py` and raise `APP_VERSION` (for example 3.5 → 3.6).
-2. Add a `### Version 3.15 - JOOR order linesheets, open the result
+2. Add a `### Version 3.16 - extract pictures without a data file
+- Image Renaming tab: new choice "Extract pictures from PDFs or Excel files - no data file needed".
+- Add PDFs and / or Excel files (or pick a folder). Name the pictures with:
+  - PDF: model code (MMLDRITTO_01), model + color code (one copy per color), article / root code, or PDF name + page number (works for any PDF).
+  - Excel: Style Number + Color (found automatically), or any one or two columns of the file. Logos above the table and below the Total row are ignored.
+- Every picture is resized like the rest of the program (shortest side, JPG) and saved in an "Extracted Images" folder (changeable).
+
+### Version 3.15 - JOOR order linesheets, open the result
 - JOOR order files (sheet named "PO# 20558429") are recognised by the sheet name and their linesheet is named after it: "PO# 20558429 RP".
 - When Clean Data & Images finishes, the cleaned Excel file (_Processed.xlsx) opens automatically.
 

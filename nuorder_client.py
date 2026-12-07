@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.15"
+APP_VERSION = "3.16"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -3947,6 +3947,213 @@ def extract_pdf_images(pdfs, dest, L, stop, progress=None, resize_px=None):
     return stats
 
 
+# ----------------------------------------------------------------------
+#  EXTRACT PICTURES WITHOUT A DATA FILE  (Image Renaming tab, 2nd mode)
+# ----------------------------------------------------------------------
+PDF_NAME_CHOICES = OrderedDict([
+    ("Model code  (MMLDRITTO_01)", "model"),
+    ("Model code + color code  (MMLDRITTO_001_01, one copy per color)", "model_color"),
+    ("Article / root code from the PDF  (2716021067600_01)", "root"),
+    ("PDF name + page number  (any PDF)", "page"),
+])
+XL_AUTO = "Style Number + Color  (found automatically)"
+XL_AUTO_STYLE = "Style Number only  (found automatically)"
+XL_NONE = "(nothing)"
+
+
+def excel_picture_columns(path):
+    """Column names of the first sheet with pictures (for the 'name with' drop-downs)."""
+    try:
+        sheets = list_sheets(path, visible_only=True)
+    except Exception:
+        return []
+    for sh in sheets:
+        pics, _n = embedded_pictures(path, sh, False)
+        if not pics:
+            continue
+        rows = read_preview(path, sh)
+        if rows:
+            return make_labels(rows[detect_header_row(rows) - 1])
+    return []
+
+
+def _xl_name_cols(labels, choice):
+    """Column indexes used for the picture names of one sheet."""
+    first, second = choice
+    norm = [norm_header(l) for l in labels]
+    guess = auto_map(labels)
+
+    def pick(c):
+        if not c or c == XL_NONE:
+            return None
+        if c == XL_AUTO_STYLE:
+            return guess.get("STYLE NUMBER")
+        n = norm_header(c)
+        return norm.index(n) if n in norm else None
+    if first == XL_AUTO:
+        cols = [guess.get("STYLE NUMBER"), guess.get("COLOR")]
+        if cols[1] is None:
+            cols[1] = guess.get("COLOR CODE")
+    else:
+        cols = [pick(first), pick(second)]
+    return [c for c in cols if c is not None]
+
+
+def extract_excel_pictures_only(path, choice, ctx, L, stop):
+    base = os.path.splitext(os.path.basename(path))[0]
+    try:
+        sheets = list_sheets(path, visible_only=True)
+    except Exception as e:  # noqa
+        L(f"ERROR in {os.path.basename(path)}: {e}")
+        return 0
+    total = 0
+    for sh in sheets:
+        if stop.is_set():
+            raise UserError("Stopped by user.")
+        pics, note = embedded_pictures(path, sh, True)
+        if note:
+            L("NOTE: " + note)
+        if not pics:
+            continue
+        rows = read_preview(path, sh, max_rows=max(r for r, _c, _e, _d in pics) + 5)
+        h = detect_header_row(rows) if rows else 1
+        labels = make_labels(rows[h - 1]) if rows else []
+        cols = _xl_name_cols(labels, choice)
+        if not cols:
+            L(f"  CHECK '{sh}': the column(s) chosen for the names were not found - pictures named {base}_ROW<number>.")
+        else:
+            L(f"Sheet '{sh}': {len(pics)} picture(s), named with " + " + ".join(labels[c] for c in cols) + ".")
+        end = len(rows) + 1                         # JOOR orders: the table ends at the 'Total:' row
+        for k_, row_ in enumerate(rows[h:], h + 1):
+            if any(isinstance(v_, str) and re.match(r"\s*(grand\s+)?(sub)?total\b", v_, re.I) for v_ in row_):
+                end = k_
+                break
+        before = ctx["pic_stats"]["saved"] + ctx["pic_stats"]["existing"]
+        unnamed = header_pics = 0
+        for r, _c, ext, data in pics:
+            if r <= h or r >= end:
+                header_pics += 1                    # logos above / below the table
+                continue
+            name = ""
+            k = r
+            while cols and k > h and not name:      # a merged product cell: the value is on an earlier row
+                vals = rows[k - 1] if k - 1 < len(rows) else []
+                parts = [clean_code(vals[c]) if c < len(vals) else "" for c in cols]
+                if parts[0]:
+                    if len(parts) > 1 and parts[1] and parts[1].upper() in parts[0].upper():
+                        parts = parts[:1]           # the color is already inside the code (Gucci A00CRBAAHLD9076)
+                    name = "_".join(p_ for p_ in parts if p_).upper()
+                k -= 1
+                if r - k > 6:
+                    break
+            if not name:
+                unnamed += 1
+                name = f"{base}_ROW{r}"
+            save_picture(ctx, name, ext, data)
+        got = ctx["pic_stats"]["saved"] + ctx["pic_stats"]["existing"] - before
+        total += got
+        L(f"  {got} saved" + (f", {unnamed} without a value in the name column (named ..._ROW<number>)" if unnamed else "")
+          + (f", {header_pics} outside the product rows (logos) ignored" if header_pics else "") + ".")
+    if not total:
+        L(f"{os.path.basename(path)}: no pictures pasted in this file.")
+    return total
+
+
+def extract_pdf_pictures_only(path, how, ctx, L, stop, progress=None):
+    """MaxMara catalogs: named by model / model+color / root code. Any other PDF (or 'page'): PDFNAME_P03_01."""
+    fitz = _load_pymupdf()
+    base = os.path.splitext(os.path.basename(path))[0]
+    got = 0
+    if how != "page":
+        products, images = read_maxmara_catalogs([path], L, stop, progress)
+        for model, (ext, data) in images.items():
+            info = products.get(model) or {}
+            if how == "model_color" and info.get("variants"):
+                names = [f"{model}_{v}" for v in info["variants"]]
+            elif how == "root" and info.get("root"):
+                names = [info["root"]]
+            else:
+                names = [model]
+            for n_ in names:
+                if save_picture(ctx, n_, ext, data):
+                    got += 1
+        if images:
+            L(f"{os.path.basename(path)}: {len(images)} product picture(s) found (MaxMara codes).")
+            return got
+        L(f"{os.path.basename(path)}: no MaxMara product codes found - every picture is saved by page number.")
+    with fitz.open(path) as doc:
+        for i, page in enumerate(doc, 1):
+            if stop.is_set():
+                raise UserError("Stopped by user.")
+            seen = set()
+            for img in page.get_images(full=True):
+                xref = img[0]
+                if xref in seen:
+                    continue
+                seen.add(xref)
+                try:
+                    info = doc.extract_image(xref)
+                except Exception:
+                    continue
+                if min(info.get("width", 0), info.get("height", 0)) < 150:
+                    continue                        # icons, logos, lines
+                ext, data = _norm_pdf_image(info)
+                if save_picture(ctx, f"{base}_P{i:02d}", ext, data):
+                    got += 1
+    L(f"{os.path.basename(path)}: {got} picture(s) saved by page.")
+    return got
+
+
+def run_extract_only(cfg, log, progress, stop):
+    lines = []
+
+    def L(msg):
+        lines.append(msg)
+        log(msg)
+
+    dest = cfg["dest"]
+    os.makedirs(dest, exist_ok=True)
+    L(f"=== {APP_NAME} {APP_VERSION} - extract pictures (no data file) ===")
+    L(f"Files: {len(cfg['files'])}   Pictures go to: {dest}")
+    L(f"Images are resized to {cfg['resize_px']} px on the shortest side and saved as JPG." if cfg.get("resize_px")
+      else "Images keep their original size.")
+    L("")
+    ctx = {"out_dir": dest, "img_dir": dest, "skip_existing": cfg.get("skip_existing", True), "pic_hashes": {},
+           "pic_count": {}, "pic_stats": {"saved": 0, "existing": 0, "repeat": 0}, "resize_px": cfg.get("resize_px")}
+    pdfs = [f for f in cfg["files"] if f.lower().endswith(".pdf")]
+    if pdfs and not pymupdf_available():
+        raise UserError("The PDF library (PyMuPDF) is missing. Run Build_NuORDER_Client.bat again.")
+    n = len(cfg["files"])
+    for i, f in enumerate(cfg["files"], 1):
+        if stop.is_set():
+            raise UserError("Stopped by user.")
+        progress(int(100 * (i - 1) / max(n, 1)), 100)
+        L(f"--- {i} of {n}: {os.path.basename(f)} ---")
+        try:
+            if f.lower().endswith(".pdf"):
+                extract_pdf_pictures_only(f, cfg.get("pdf_name", "model"), ctx, L, stop)
+            else:
+                extract_excel_pictures_only(f, cfg.get("xl_name", (XL_AUTO, XL_NONE)), ctx, L, stop)
+        except UserError:
+            raise
+        except Exception as e:  # noqa
+            L(f"ERROR in {os.path.basename(f)}: {e}")
+    progress(100, 100)
+    st = ctx["pic_stats"]
+    L("")
+    rl = resize_log_line(ctx)
+    if rl:
+        L(rl)
+    L(f"Saved: {st['saved']}   Already there: {st['existing']}   Same picture repeated (skipped): {st['repeat']}")
+    try:
+        with open(os.path.join(dest, "Extract_Images_Log.txt"), "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines))
+    except OSError:
+        pass
+    return (f"{st['saved']} picture(s) saved in {os.path.basename(dest)}"
+            + (f", {st['existing']} already there" if st["existing"] else "") + "."), dest
+
+
 def run_pdf_images(cfg, log, progress, stop):
     lines = []
 
@@ -6229,7 +6436,17 @@ if tk is not None:
             sf.pack(fill="both", expand=True)
             body = sf.inner
 
-            f1 = Card(body, text=" 1.  Product file(s)   —   a processed file, a data export, or the brand's raw file ",
+            f0 = Card(body, text=" What do you want to do? ", padding=12)
+            f0.pack(fill="x", padx=W(8), pady=(W(14), 0))
+            self.v_mode = tk.StringVar(value="rename")
+            ttk.Radiobutton(f0, text="Rename images with a data file  (match loose images / PDF pictures to the products)",
+                            variable=self.v_mode, value="rename", command=self.show_mode).pack(anchor="w")
+            ttk.Radiobutton(f0, text="Extract pictures from PDFs or Excel files  —  no data file needed",
+                            variable=self.v_mode, value="extract", command=self.show_mode).pack(anchor="w", pady=(4, 0))
+
+            self.fr_rename = ttk.Frame(body, style="Page.TFrame")
+            self.fr_rename.pack(fill="x")
+            f1 = Card(self.fr_rename, text=" 1.  Product file(s)   —   a processed file, a data export, or the brand's raw file ",
                                 padding=12)
             f1.pack(fill="x", padx=W(8), pady=(W(14), 0))
             bf = ttk.Frame(f1)
@@ -6245,7 +6462,7 @@ if tk is not None:
                                "uses the folder for the images.", style="Muted.TLabel", wraplength=W(880),
                       justify="left").pack(anchor="w")
 
-            f2 = Card(body, text=" 2.  Images folder ", padding=12)
+            f2 = Card(self.fr_rename, text=" 2.  Images folder ", padding=12)
             f2.pack(fill="x", padx=W(8), pady=(W(14), 0))
             self.v_imgdir = tk.StringVar()
             ttk.Entry(f2, textvariable=self.v_imgdir).grid(row=0, column=0, sticky="ew", padx=(0, 6))
@@ -6267,22 +6484,132 @@ if tk is not None:
                       wraplength=W(880), justify="left").grid(row=4, column=0, columnspan=2, sticky="w")
             f2.columnconfigure(0, weight=1)
 
-            f3 = Card(body, text=" 3.  Options ", padding=12)
+            # ---- extract mode ----
+            self.fr_extract = ttk.Frame(body, style="Page.TFrame")
+            e1 = Card(self.fr_extract, text=" 1.  PDFs and / or Excel files with pictures ", padding=12)
+            e1.pack(fill="x", padx=W(8), pady=(W(14), 0))
+            eb = ttk.Frame(e1)
+            eb.pack(fill="x")
+            ttk.Button(eb, text="Add PDFs...", command=self.ex_add_pdfs).pack(side="left")
+            ttk.Button(eb, text="Add Excel files...", command=self.ex_add_xl).pack(side="left", padx=6)
+            ttk.Button(eb, text="Pick a folder...", command=self.ex_pick_folder).pack(side="left")
+            ttk.Button(eb, text="Remove selected", command=self.ex_remove).pack(side="left", padx=6)
+            ttk.Button(eb, text="Clear list", command=self.ex_clear).pack(side="left")
+            self.lb_ex = tk.Listbox(e1, height=4, selectmode="extended", exportselection=False)
+            self.lb_ex.pack(fill="x", pady=8)
+
+            e2 = Card(self.fr_extract, text=" 2.  Name the pictures with ", padding=12)
+            e2.pack(fill="x", padx=W(8), pady=(W(14), 0))
+            ttk.Label(e2, text="PDF pictures:").grid(row=0, column=0, sticky="w")
+            self.cb_pdfname = ttk.Combobox(e2, state="readonly", width=62, values=list(PDF_NAME_CHOICES))
+            self.cb_pdfname.set(list(PDF_NAME_CHOICES)[0])
+            self.cb_pdfname.grid(row=0, column=1, columnspan=3, sticky="w", padx=6, pady=2)
+            ttk.Label(e2, text="Excel pictures:").grid(row=1, column=0, sticky="w")
+            self.cb_xl1 = ttk.Combobox(e2, state="readonly", width=40, values=[XL_AUTO, XL_AUTO_STYLE])
+            self.cb_xl1.set(XL_AUTO)
+            self.cb_xl1.grid(row=1, column=1, sticky="w", padx=6, pady=2)
+            ttk.Label(e2, text="+").grid(row=1, column=2)
+            self.cb_xl2 = ttk.Combobox(e2, state="readonly", width=26, values=[XL_NONE])
+            self.cb_xl2.set(XL_NONE)
+            self.cb_xl2.grid(row=1, column=3, sticky="w", padx=6, pady=2)
+            ttk.Label(e2, text="Excel: the picture gets the value of the chosen column(s) on its row (STYLE_COLOR_01). "
+                               "The column lists come from the first Excel file added. PDF: MaxMara catalogs are read by "
+                               "product code; any other PDF is saved by page (FILE_P03_01). Every picture is resized with "
+                               "the size below.", style="Muted.TLabel", wraplength=W(880), justify="left"
+                      ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
+
+            e3 = Card(self.fr_extract, text=" 3.  Save the pictures in this folder ", padding=12)
+            e3.pack(fill="x", padx=W(8), pady=(W(14), 0))
+            self.v_exdest = tk.StringVar()
+            ttk.Entry(e3, textvariable=self.v_exdest).grid(row=0, column=0, sticky="ew", padx=(0, 6))
+            ttk.Button(e3, text="Browse...", command=self.ex_browse).grid(row=0, column=1)
+            e3.columnconfigure(0, weight=1)
+
+            f3 = Card(body, text=" Options ", padding=12)
             f3.pack(fill="x", padx=W(8), pady=(W(14), 0))
+            self.f3 = f3
             self.v_resize = tk.BooleanVar(value=True)
             self.v_resize_px = tk.StringVar(value=str(RESIZE_DEFAULT_PX))
             resize_row(f3, self.v_resize, self.v_resize_px).pack(anchor="w")
             self.v_skip = tk.BooleanVar(value=True)
-            ttk.Checkbutton(f3, text="Skip images that are already in the 'Renamed Images' folder",
+            ttk.Checkbutton(f3, text="Skip images that are already in the destination folder",
                             variable=self.v_skip).pack(anchor="w", pady=(6, 0))
-            ttk.Label(f3, text="Images are matched with the same logic as the first tab (Style Number, Color, Color Code, Name) "
+            ttk.Label(f3, text="Rename mode: images are matched with the same logic as the first tab (Style Number, Color, Color Code, Name) "
                                "and COPIED as BRAND_ID_01, _02 ...  (Ferragamo: STYLE NUMBER_01, Armani: MODEL_FABRIC_COLOR_01) "
                                "into a 'Renamed Images' folder inside the images folder. Your originals are never changed; "
                                "unclear images are skipped and listed in Image_Renaming_Log.csv.",
                       style="Muted.TLabel", wraplength=W(880), justify="left").pack(anchor="w", pady=(8, 0))
             self.build_run_area(body)
 
+        # ---- extract mode ----
+        def show_mode(self):
+            if self.v_mode.get() == "extract":
+                self.fr_rename.pack_forget()
+                self.fr_extract.pack(fill="x", before=self.f3._outer)
+            else:
+                self.fr_extract.pack_forget()
+                self.fr_rename.pack(fill="x", before=self.f3._outer)
+
+        def _ex_add(self, paths):
+            have = set(self.lb_ex.get(0, "end"))
+            for p_ in paths:
+                if p_ not in have:
+                    self.lb_ex.insert("end", p_)
+                    have.add(p_)
+                    if not self.v_exdest.get().strip():
+                        self.v_exdest.set(os.path.join(os.path.dirname(p_), "Extracted Images"))
+            self._ex_refresh_cols()
+
+        def _ex_refresh_cols(self):
+            xl = [p_ for p_ in self.lb_ex.get(0, "end") if not p_.lower().endswith(".pdf")]
+            labels = excel_picture_columns(xl[0]) if xl else []
+            v1, v2 = self.cb_xl1.get(), self.cb_xl2.get()
+            self.cb_xl1.configure(values=[XL_AUTO, XL_AUTO_STYLE] + labels)
+            self.cb_xl2.configure(values=[XL_NONE] + labels)
+            if v1 not in [XL_AUTO, XL_AUTO_STYLE] + labels:
+                self.cb_xl1.set(XL_AUTO)
+            if v2 not in [XL_NONE] + labels:
+                self.cb_xl2.set(XL_NONE)
+
+        def ex_add_pdfs(self):
+            self._ex_add(filedialog.askopenfilenames(title="Choose the PDF file(s)",
+                                                     filetypes=[("PDF documents", "*.pdf"), ("All files", "*.*")]))
+
+        def ex_add_xl(self):
+            self._ex_add(filedialog.askopenfilenames(title="Choose the Excel file(s) with pictures",
+                                                     filetypes=[("Excel", "*.xlsx *.xlsm *.xlsb"), ("All files", "*.*")]))
+
+        def ex_pick_folder(self):
+            folder = filedialog.askdirectory(title="Choose a folder (its PDFs and Excel files are added)")
+            if not folder:
+                return
+            data, _n = scan_brand_folder(folder, True)
+            found = scan_brand_pdfs(folder, True) + [d for d in data if not d.lower().endswith(".csv")]
+            if not found:
+                messagebox.showinfo(APP_NAME, "No PDFs or Excel files were found in that folder.")
+                return
+            self.v_exdest.set(os.path.join(folder, "Extracted Images"))
+            self._ex_add(found)
+            self.status.set(f"Found {len(found)} file(s).")
+
+        def ex_remove(self):
+            for i in reversed(self.lb_ex.curselection()):
+                self.lb_ex.delete(i)
+            self._ex_refresh_cols()
+
+        def ex_clear(self):
+            self.lb_ex.delete(0, "end")
+            self._ex_refresh_cols()
+
+        def ex_browse(self):
+            p_ = filedialog.askdirectory(title="Folder where the pictures will be saved")
+            if p_:
+                self.v_exdest.set(p_)
+
         def badge_text(self):
+            if self.v_mode.get() == "extract":
+                n = self.lb_ex.size()
+                return f"extract · {n} file{'s' if n != 1 else ''}" if n else "extract"
             n = self.lb_files.size()
             parts = [f"{n} file{'s' if n != 1 else ''}"] if n else []
             if self.pdfs:
@@ -6349,6 +6676,21 @@ if tk is not None:
                 self.v_imginfo.set(f"{n} image(s) in that folder" + (" (sub-folders included)." if self.v_sub.get() else "."))
 
         def collect_cfg(self):
+            if self.v_mode.get() == "extract":
+                files = list(self.lb_ex.get(0, "end"))
+                if not files:
+                    messagebox.showwarning(APP_NAME, "Please add the PDFs or Excel files (section 1).")
+                    return None
+                dest = self.v_exdest.get().strip()
+                if not dest:
+                    messagebox.showwarning(APP_NAME, "Please choose where to save the pictures (section 3).")
+                    return None
+                px = resize_value(self.v_resize, self.v_resize_px)
+                if px is False:
+                    return None
+                return dict(mode="extract", files=files, dest=dest, resize_px=px, skip_existing=self.v_skip.get(),
+                            pdf_name=PDF_NAME_CHOICES.get(self.cb_pdfname.get(), "model"),
+                            xl_name=(self.cb_xl1.get(), self.cb_xl2.get()))
             files = list(self.lb_files.get(0, "end"))
             if not files:
                 messagebox.showwarning(APP_NAME, "Please add the product file(s) (section 1).")
@@ -6366,6 +6708,8 @@ if tk is not None:
                         skip_existing=self.v_skip.get(), pdf_paths=list(self.pdfs))
 
         def work(self, cfg, log, progress, stop):
+            if cfg.get("mode") == "extract":
+                return run_extract_only(cfg, log, progress, stop)
             return run_rename(cfg, log, progress, stop)
 
         def after_run(self, ok):
@@ -6378,6 +6722,14 @@ if tk is not None:
             self._refresh_pdfs()
             self.v_imgdir.set("")
             self.v_imginfo.set("")
+            self.lb_ex.delete(0, "end")
+            self.v_exdest.set("")
+            self.cb_pdfname.set(list(PDF_NAME_CHOICES)[0])
+            self._ex_refresh_cols()
+            self.cb_xl1.set(XL_AUTO)
+            self.cb_xl2.set(XL_NONE)
+            self.v_mode.set("rename")
+            self.show_mode()
             self.v_sub.set(True)
             self.v_resize.set(True)
             self.v_resize_px.set(str(RESIZE_DEFAULT_PX))
