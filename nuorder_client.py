@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.17"
+APP_VERSION = "3.18"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -2075,7 +2075,7 @@ BUILTIN_PROFILES = {
         "pictures": {"extract": True, "name_from": "BRAND_ID"},
     },
     "Balenciaga": {
-        "name": "Balenciaga", "label": "Balenciaga", "brand": "Balenciaga", "version": 1,
+        "name": "Balenciaga", "label": "Balenciaga", "brand": "Balenciaga", "version": 2,
         "description": "Balenciaga linesheets: one sheet per category (WLG, MRTW, W SHOE, JWL M, SUN W ...) with "
                        "Style Material Color, SKU, Product Name, Material Name, Color Name, US WHLS Price, US MSRP, Sizes.",
         "detect": {"headers_all": ["Style Material Color", "Product Name", "Material Name", "Color Name", "Sizes"],
@@ -2090,9 +2090,9 @@ BUILTIN_PROFILES = {
             {"header": "NAME", "from": "Product Name"},
             {"header": "FABRIC DESCRIPTION", "from": "Material Name"},
             {"header": "COLOR", "from": "Color Name"},
-            {"header": "CATEGORY", "sheet_map": [[r" W?LG | LG ", "Leather Goods"], [r"RTW", "Ready-to-Wear"],
+            {"header": "CATEGORY", "sheet_map": [[r" [MW]?LG ", "Leather Goods"], [r"RTW", "Ready-to-Wear"],
                                                  [r"SHOE", "Shoes"], [r"JWL", "Jewelry"], [r"SUN", "Sunglasses"],
-                                                 [r"HOLIDAY|SPORT", "Ready-to-Wear"]]},
+                                                 [r"HOLIDAY", "Holiday"], [r"SPORT", "Sport"]]},
             {"header": "GENDER", "sheet_map": [[r"^ W|\bW ", "Women"], [r"^ M|\bM ", "Men"]], "optional": True},
             {"header": "WHOLESALE USD", "from": ["US WHLS Price"] + _USD_W, "number": True, "usd": True},
             {"header": "RETAIL USD", "from": ["US MSRP"] + _USD_R, "number": True, "usd": True},

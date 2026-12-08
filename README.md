@@ -16,7 +16,10 @@ GitHub compiles the program by itself every time it changes. Download the newest
 
 ### How a new version is published
 1. Change `nuorder_client.py` and raise `APP_VERSION` (for example 3.5 → 3.6).
-2. Add a `### Version 3.17 - Balenciaga
+2. Add a `### Version 3.18 - Balenciaga categories
+- Balenciaga HOLIDAY and SPORT sheets: CATEGORY = Holiday / Sport (the sheet name). MLG sheet: CATEGORY = Leather Goods (was empty).
+
+### Version 3.17 - Balenciaga
 - New Balenciaga data type (detected automatically; before, these files were read as Velvet). Every sheet of the file is processed (WLG, MLG, WRTW, MRTW, W SHOE, JWL M, SUN W ...).
 - LINESHEET NAME = season + sheet ("FALL 27 - WLG RP"), STYLE NUMBER and BRAND_ID = Style Material Color (A00U04-2ACRZ-1000), MATERIAL CODE and COLOR CODE taken from it, NAME = Product Name, FABRIC DESCRIPTION = Material Name, COLOR = Color Name, CATEGORY and GENDER from the sheet name, WHOLESALE USD = US WHLS Price, RETAIL USD = US MSRP, sizes from the Sizes list (U = OS), SEASON from the file name (FALL 27).
 - Pictures from every sheet are saved as BRAND_ID_01 and resized; the Balenciaga logo at the top of each sheet is ignored.
