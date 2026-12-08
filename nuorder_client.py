@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.16"
+APP_VERSION = "3.17"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -2074,6 +2074,37 @@ BUILTIN_PROFILES = {
         "season": {"from": ["Season"]},
         "pictures": {"extract": True, "name_from": "BRAND_ID"},
     },
+    "Balenciaga": {
+        "name": "Balenciaga", "label": "Balenciaga", "brand": "Balenciaga", "version": 1,
+        "description": "Balenciaga linesheets: one sheet per category (WLG, MRTW, W SHOE, JWL M, SUN W ...) with "
+                       "Style Material Color, SKU, Product Name, Material Name, Color Name, US WHLS Price, US MSRP, Sizes.",
+        "detect": {"headers_all": ["Style Material Color", "Product Name", "Material Name", "Color Name", "Sizes"],
+                   "headers_any": ["US WHLS Price", "US MSRP", "SKU"]},
+        "row_key": ["Style Material Color"],
+        "linesheet_pattern": "{season} - {sheet}",
+        "columns": [
+            {"header": "LINESHEET NAME", "value": "{linesheet}"},
+            {"header": "STYLE NUMBER", "from": "Style Material Color"},
+            {"header": "MATERIAL CODE", "code_part": ["STYLE NUMBER", 6, 11, 15]},
+            {"header": "COLOR CODE", "code_part": ["STYLE NUMBER", 11, 15, 15]},
+            {"header": "NAME", "from": "Product Name"},
+            {"header": "FABRIC DESCRIPTION", "from": "Material Name"},
+            {"header": "COLOR", "from": "Color Name"},
+            {"header": "CATEGORY", "sheet_map": [[r" W?LG | LG ", "Leather Goods"], [r"RTW", "Ready-to-Wear"],
+                                                 [r"SHOE", "Shoes"], [r"JWL", "Jewelry"], [r"SUN", "Sunglasses"],
+                                                 [r"HOLIDAY|SPORT", "Ready-to-Wear"]]},
+            {"header": "GENDER", "sheet_map": [[r"^ W|\bW ", "Women"], [r"^ M|\bM ", "Men"]], "optional": True},
+            {"header": "WHOLESALE USD", "from": ["US WHLS Price"] + _USD_W, "number": True, "usd": True},
+            {"header": "RETAIL USD", "from": ["US MSRP"] + _USD_R, "number": True, "usd": True},
+            {"header": "SIZES"},
+            {"header": "SEASON", "value": "{season}"},
+            {"header": "BRAND_ID", "join_out": ["STYLE NUMBER"], "sep": ""},
+        ],
+        "sizes": {"mode": "list", "from": ["Sizes"]},
+        "size_map": {"U": "OS"},
+        "season": {"from": "file_name"},
+        "pictures": {"extract": True, "name_from": "BRAND_ID"},
+    },
     "Velvet": {
         "name": "Velvet", "label": "Velvet", "brand": "Velvet", "version": 2,
         "description": "Velvet linesheets (Style Material Color / Product Name / Sizes columns).",
@@ -2610,6 +2641,10 @@ def profile_result(cfg, ctx, L, progress, stop):
             h = c["header"]
             if h in ("SIZES", "UPCS") or "join_out" in c:
                 continue
+            if "sheet_map" in c:                # a value read from the sheet name (Balenciaga 'JWL W' -> Jewelry / Women)
+                sh_ = f" {clean_text(cfg.get('sheet')).upper()} "
+                vals[h] = next((v_ for pat_, v_ in c["sheet_map"] if re.search(pat_, sh_)), None)
+                continue
             if "value" in c:
                 vals[h] = str(c["value"]).replace("{linesheet}", linesheet).replace("{season}", season) or None
             elif c.get("date") == "from":
@@ -2624,7 +2659,7 @@ def profile_result(cfg, ctx, L, progress, stop):
         for c in columns:                       # columns built from other output columns (BRAND_ID ...)
             if c.get("code_part") and not vals.get(c["header"]):   # e.g. MATERIAL CODE = characters 7-11 of the style number
                 src, a, b, size = c["code_part"]
-                code = clean_text(vals.get(src)).replace(" ", "")
+                code = re.sub(r"[\s\-_./]", "", clean_text(vals.get(src)))
                 vals[c["header"]] = code[a:b] if len(code) == size else None
             if "join_out" in c:
                 parts = [clean_text(vals.get(j)) for j in c["join_out"]]
@@ -2637,6 +2672,8 @@ def profile_result(cfg, ctx, L, progress, stop):
             pic_name = pic.get("sep", "_").join(parts) if all(parts) else None
         else:
             pic_name = vals.get(pic.get("name_from", "STYLE NUMBER"))
+        if prof.get("size_map"):                 # Balenciaga 'U' (unique size) -> OS
+            sizes = [prof["size_map"].get(str(z_).upper(), z_) for z_ in sizes]
         res.rows.append({"values": vals, "sizes": sizes, "upcs": upcs, "src_rows": g["rows"], "pic_name": pic_name,
                          "links": g.get("links", [])})
     if usd_filled:
