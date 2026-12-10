@@ -16,7 +16,13 @@ GitHub compiles the program by itself every time it changes. Download the newest
 
 ### How a new version is published
 1. Change `nuorder_client.py` and raise `APP_VERSION` (for example 3.5 → 3.6).
-2. Add a `### Version 3.20 - Updater backup sheet
+2. Add a `### Version 3.21 - Majestic Filatures
+- New Majestic Filatures data type (title "MAJESTIC FILATURES - ... LINE SHEET UPLOAD").
+- Sizes: only the size columns (O/S, 1-5) holding 0 are offered; empty cells are not offered. O/S = OS. Products offered in OS and other sizes are listed in the log to check.
+- Pictures: one picture per style is shared by all its colors (STYLE_COLOR_01 for every color, _02 when a style has two pictures).
+- LINESHEET NAME from the title row, SEASON from the title (PF27), FABRIC DESCRIPTION = Materials, US COUNTRY OF SOURCING = Country of Origin, prices from WholeSale (USD) / Sugg. Retail (USD), BRAND_ID = STYLE NUMBER_COLOR.
+
+### Version 3.20 - Updater backup sheet
 - Linesheet Updater: the updated file now has a second sheet, "Backup", with the data as it was before the update; the columns that changed are highlighted in light blue.
 - The updated file opens automatically when the Updater finishes.
 

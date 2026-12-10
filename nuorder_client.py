@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.20"
+APP_VERSION = "3.21"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -1344,6 +1344,46 @@ def extract_row_pictures(path, sheet, row_to_name, ctx, L, only_columns=None):
     return got
 
 
+def extract_style_pictures(path, sheet, rows, style_header, ctx, L, only_columns=None):
+    """One picture (or a few) per style, placed on any of its color rows: every color of the style gets the
+    style's pictures (BRAND_ID_01, _02 ...)."""
+    pics, note = embedded_pictures(path, sheet, True)
+    if only_columns:
+        pics = [p_ for p_ in pics if p_[1] in only_columns]
+    if note:
+        L("NOTE: " + note)
+    if not pics:
+        L("Pictures: none found in this sheet.")
+        return 0
+    row_style, style_names = {}, OrderedDict()
+    for r_ in rows:
+        sty = clean_code(r_["values"].get(style_header))
+        for src in r_["src_rows"]:
+            row_style[src] = sty
+        if r_.get("pic_name"):
+            style_names.setdefault(sty, []).append(r_["pic_name"])
+    by_style, outside = OrderedDict(), 0
+    for row, _col, ext, data in sorted(pics, key=lambda p_: (p_[0], p_[1])):
+        sty = row_style.get(row)
+        if not sty:
+            outside += 1
+            continue
+        by_style.setdefault(sty, []).append((ext, data))
+    before = ctx["pic_stats"]["saved"] + ctx["pic_stats"]["existing"]
+    for sty, plist in by_style.items():
+        for name in style_names.get(sty, []):
+            for ext, data in plist:
+                save_picture(ctx, name, ext, data)
+    got = ctx["pic_stats"]["saved"] + ctx["pic_stats"]["existing"] - before
+    no_pic = [s_ for s_ in style_names if s_ not in by_style]
+    L(f"Pictures: {len(pics)} found for {len(by_style)} style(s); each color of a style gets its style's "
+      f"picture(s): {got} image file(s) saved" + (f", {outside} outside the product rows ignored" if outside else "")
+      + ".")
+    if no_pic:
+        L(f"  CHECK: {len(no_pic)} style(s) have no picture: " + ", ".join(no_pic[:10]))
+    return got
+
+
 def season_code_from_text(text):
     """Finds a season written inside any text (file name, title row): SS27, SU27, FALL 2027 ... as written."""
     t = str(text or "").upper().replace("_", " ")
@@ -2135,6 +2175,38 @@ BUILTIN_PROFILES = {
         "season": {"from": "file_name", "map": _SEASON_MAP},
         "pictures": {"extract": True, "name_from": "BRAND_ID"},
     },
+    "Majestic Filatures": {
+        "name": "Majestic Filatures", "label": "Majestic Filatures", "brand": "Majestic Filatures", "version": 1,
+        "description": "Majestic Filatures line sheet uploads (title 'MAJESTIC FILATURES - PF27 LINE SHEET UPLOAD', "
+                       "Style Name, Style Number, Color, Color Code, Materials, size columns O/S and 1-5 where 0 = "
+                       "offered and empty = not offered, one picture per style).",
+        "detect": {"headers_all": ["Style Name", "Style Number", "Color", "Color Code", "Materials"],
+                   "headers_any": ["WholeSale (USD)", "Sugg. Retail (USD)"],
+                   "title_contains": ["MAJESTIC"]},
+        "row_key": ["Style Number", "Color"],
+        "linesheet_title": True,
+        "columns": [
+            {"header": "LINESHEET NAME", "value": "{linesheet}"},
+            {"header": "STYLE NUMBER", "from": "Style Number"},
+            {"header": "NAME", "from": "Style Name"},
+            {"header": "DESCRIPTION", "from": ["Style Comment"], "optional": True},
+            {"header": "COLOR", "from": "Color"},
+            {"header": "COLOR CODE", "from": "Color Code"},
+            {"header": "FABRIC DESCRIPTION", "from": "Materials", "clean": "fabric"},
+            {"header": "FABRICATION", "from": "Fabrication", "optional": True},
+            {"header": "US COUNTRY OF SOURCING", "from": "Country of Origin", "clean": "country", "optional": True},
+            {"header": "WHOLESALE USD", "from": ["WholeSale (USD)"] + _USD_W, "number": True, "usd": True},
+            {"header": "RETAIL USD", "from": ["Sugg. Retail (USD)"] + _USD_R, "number": True, "usd": True},
+            {"header": "SIZES"},
+            {"header": "SEASON", "value": "{season}"},
+            {"header": "BRAND_ID", "join_out": ["STYLE NUMBER", "COLOR"], "sep": "_"},
+        ],
+        "sizes": {"mode": "matrix", "columns_matching": r"^\s*(O/S|OS|ONE SIZE|\d{1,2}|XXS|XS|S|M|L|XL|XXL)\s*$",
+                  "available_values": ["0"]},
+        "size_map": {"O/S": "OS", "ONE SIZE": "OS"},
+        "season": {"from": "title"},
+        "pictures": {"extract": True, "name_from": "BRAND_ID", "per_style": "STYLE NUMBER"},
+    },
     "Velvet": {
         "name": "Velvet", "label": "Velvet", "brand": "Velvet", "version": 2,
         "description": "Velvet linesheets (Style Material Color / Product Name / Sizes columns).",
@@ -2338,6 +2410,10 @@ def _profile_matches(rows, det):
                 continue
             if d.get("headers_any") and not ({norm_header(h) for h in d["headers_any"]} & have):
                 continue
+            if d.get("title_contains"):         # brand name written above the table (JOOR-style templates)
+                above = " ".join(str(v) for row_ in rows[:i - 1] for v in row_ if isinstance(v, str)).upper()
+                if not any(t.upper() in above for t in d["title_contains"]):
+                    continue
             return i
     return None
 
@@ -2665,6 +2741,7 @@ def profile_result(cfg, ctx, L, progress, stop):
     res.numeric = {c["header"] for c in columns if c.get("number")}
     res.no_sizes = not any(c["header"] == "SIZES" for c in columns)
     usd_filled = 0
+    os_mixed = []
     pic = prof.get("pictures") or {}
     for g in groups.values():
         season = g["season"] or file_season or cfg.get("season", "")
@@ -2734,10 +2811,15 @@ def profile_result(cfg, ctx, L, progress, stop):
             pic_name = vals.get(pic.get("name_from", "STYLE NUMBER"))
         if prof.get("size_map"):                 # Balenciaga 'U' (unique size) -> OS
             sizes = [prof["size_map"].get(str(z_).upper(), z_) for z_ in sizes]
+            if "OS" in sizes and len(sizes) > 1:
+                os_mixed.append(f"{vals.get('STYLE NUMBER')} {vals.get('COLOR') or ''}".strip())
         res.rows.append({"values": vals, "sizes": sizes, "upcs": upcs, "src_rows": g["rows"], "pic_name": pic_name,
                          "links": g.get("links", [])})
     if usd_filled:
         L(f"{usd_filled} USD price cells hold the 0.01 placeholder (price missing or 0).")
+    if os_mixed:
+        L(f"  CHECK: {len(os_mixed)} product(s) are offered in OS and in other sizes too: "
+          + ", ".join(os_mixed[:8]) + (" ..." if len(os_mixed) > 8 else ""))
     if prof.get("pdf") == "maxmara":
         apply_maxmara_pdf(res, cfg, ctx, L, stop, progress)
 
@@ -2760,7 +2842,10 @@ def profile_result(cfg, ctx, L, progress, stop):
         only = None
         if pic.get("only_columns"):
             only = {idx(n_) + 1 for n_ in pic["only_columns"] if idx(n_) is not None}
-        extract_row_pictures(path, sheet, row_to_name, ctx, L, only_columns=only)
+        if pic.get("per_style"):
+            extract_style_pictures(path, sheet, res.rows, pic["per_style"], ctx, L, only_columns=only)
+        else:
+            extract_row_pictures(path, sheet, row_to_name, ctx, L, only_columns=only)
     if link_idx:
         recs = [{"links": r_["links"], "brand_id": r_["pic_name"] or r_["values"].get("STYLE NUMBER") or "",
                  "pic_name": r_["pic_name"]} for r_ in res.rows]
