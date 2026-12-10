@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.19"
+APP_VERSION = "3.20"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -4529,6 +4529,7 @@ def run_update(cfg, log, progress, stop):
     upc_unplaced = []
     text_cells = set()
     changed_cells = {}
+    old_vals = {}
     covered = set()
     matched_rows_total = 0
     yellow = PatternFill("solid", fgColor="FFFF00")
@@ -4678,6 +4679,7 @@ def run_update(cfg, log, progress, stop):
                         cell.value = upc
                         cell.number_format = "@"
                         cell.fill = yellow
+                        old_vals.setdefault((r, t), old)
                         changed_cells[(r, t)] = upc
                         size_txt = clean_code(ws_vals.cell(r, d_size[n_] + 1).value) if n_ in d_size else ""
                         changes.append((
@@ -4712,6 +4714,7 @@ def run_update(cfg, log, progress, stop):
                         cell = ws.cell(r, t + 1)
                         cell.value = value
                         cell.fill = yellow
+                        old_vals.setdefault((r, t), old)
                         changed_cells[(r, t)] = value
                         changes.append((
                             clean_code(ws_vals.cell(r, c_style + 1).value) if c_style is not None else "",
@@ -4727,6 +4730,33 @@ def run_update(cfg, log, progress, stop):
     log_path = os.path.join(out_dir, f"{safe_filename(stem)}_Changes.xlsx")
     if os.path.abspath(out_path) == os.path.abspath(data_path):
         raise UserError("The updated file would overwrite the data file - choose another folder.")
+    # 'Backup' sheet: the data as it was before the update, the changed columns in light blue
+    try:
+        if "Backup" in wb.sheetnames:
+            del wb["Backup"]
+        bk = wb.create_sheet("Backup")
+        blue = PatternFill("solid", fgColor="BDD7EE")
+        cols_changed = {t for (_r, t) in old_vals}
+        max_r, max_c = ws.max_row, ws.max_column
+        for r in range(1, max_r + 1):
+            for c in range(1, max_c + 1):
+                v = old_vals[(r, c - 1)] if (r, c - 1) in old_vals else ws_vals.cell(r, c).value
+                if v is None and (c - 1) not in cols_changed:
+                    continue
+                cell = bk.cell(r, c, v)
+                src = ws.cell(r, c)
+                if src.has_style:
+                    cell.number_format = src.number_format
+                    if r == hr:
+                        cell.font = src.font.copy()
+                if (c - 1) in cols_changed and r >= hr:
+                    cell.fill = blue
+        for key, dim in ws.column_dimensions.items():
+            bk.column_dimensions[key].width = dim.width
+        bk.freeze_panes = f"A{hr + 1}"
+        L(f"Backup sheet: the original data, with the {len(cols_changed)} changed column(s) in light blue.")
+    except Exception as e:  # noqa
+        L(f"NOTE: the Backup sheet could not be made ({e}).")
     try:
         wb.save(out_path)
     except PermissionError:
@@ -6514,6 +6544,13 @@ if tk is not None:
 
         def work(self, cfg, log, progress, stop):
             return run_update(cfg, log, progress, stop)
+
+        def after_run(self, ok):
+            if ok and self.result_dir:              # open the updated file right away
+                stem = safe_filename(os.path.splitext(os.path.basename(self.v_data.get().strip()))[0])
+                p_ = os.path.join(self.result_dir, f"{stem}_Updated.xlsx")
+                if os.path.isfile(p_):
+                    open_folder(p_)
 
         def reset(self):
             self.v_data.set("")
