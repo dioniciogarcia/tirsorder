@@ -16,7 +16,12 @@ GitHub compiles the program by itself every time it changes. Download the newest
 
 ### How a new version is published
 1. Change `nuorder_client.py` and raise `APP_VERSION` (for example 3.5 → 3.6).
-2. Add a `### Version 3.18 - Balenciaga categories
+2. Add a `### Version 3.19 - Saint Laurent price lists
+- New Saint Laurent data type for the price lists (Status, Style, Line, Description, Department, Subdpt, prices).
+- STYLE NUMBER = Style as written (554465 DTI0W), MATERIAL CODE = DTI0W, BRAND_ID = 554465DTI0W, NAME = Description, COLLECTION NAME = Line (ZNOT APPLICABLE left empty), DEPARTMENT, SUBCATEGORY = Subdpt (DEFAULT left empty), MASTER ORDER/CARRY OVER = Status, COLOR = NA, SIZE 1 = OS, SEASON from the file name (FW27 -> FALL 2027), one linesheet per department ("FW27 BELTS RP").
+- Two price columns both called "USD" are now understood everywhere (also in the Linesheet Updater): the higher price is RETAIL USD, the other WHOLESALE USD.
+
+### Version 3.18 - Balenciaga categories
 - Balenciaga HOLIDAY and SPORT sheets: CATEGORY = Holiday / Sport (the sheet name). MLG sheet: CATEGORY = Leather Goods (was empty).
 
 ### Version 3.17 - Balenciaga

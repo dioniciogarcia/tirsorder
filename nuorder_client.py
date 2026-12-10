@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.18"
+APP_VERSION = "3.19"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -2105,6 +2105,36 @@ BUILTIN_PROFILES = {
         "season": {"from": "file_name"},
         "pictures": {"extract": True, "name_from": "BRAND_ID"},
     },
+    "Saint Laurent": {
+        "name": "Saint Laurent", "label": "Saint Laurent", "brand": "Saint Laurent", "version": 1,
+        "description": "Saint Laurent price lists: Status, Style (style + material, e.g. 554465 DTI0W), Line, Description, "
+                       "Department, Subdpt and two price columns (RETAIL USD / WHOLESALE USD, or 'USD' twice with the "
+                       "codes R1YS / YUSW above).",
+        "detect": {"headers_all": ["Status", "Style", "Line", "Description", "Department", "Subdpt"]},
+        "row_key": ["Style"],
+        "linesheet_from": ["Department"],
+        "linesheet_season_prefix": True,
+        "columns": [
+            {"header": "LINESHEET NAME", "value": "{linesheet}"},
+            {"header": "STYLE NUMBER", "from": "Style"},
+            {"header": "MATERIAL CODE", "code_part": ["STYLE NUMBER", 6, 11, 11]},
+            {"header": "NAME", "from": "Description"},
+            {"header": "COLLECTION NAME", "from": "Line", "ignore": ["ZNOT APPLICABLE", "NOT APPLICABLE", "#N/A"],
+             "optional": True},
+            {"header": "DEPARTMENT", "from": "Department"},
+            {"header": "SUBCATEGORY", "from": "Subdpt", "ignore": ["DEFAULT"], "optional": True},
+            {"header": "MASTER ORDER/CARRY OVER", "from": "Status", "optional": True},
+            {"header": "COLOR"},
+            {"header": "WHOLESALE USD", "from": ["WHOLESALE USD"] + _USD_W, "number": True, "usd": True},
+            {"header": "RETAIL USD", "from": ["RETAIL USD"] + _USD_R, "number": True, "usd": True},
+            {"header": "SIZES"},
+            {"header": "SEASON", "value": "{season}"},
+            {"header": "BRAND_ID", "code_part": ["STYLE NUMBER", 0, 11, 11]},
+        ],
+        "sizes": {"mode": "list", "from": []},
+        "season": {"from": "file_name", "map": _SEASON_MAP},
+        "pictures": {"extract": True, "name_from": "BRAND_ID"},
+    },
     "Velvet": {
         "name": "Velvet", "label": "Velvet", "brand": "Velvet", "version": 2,
         "description": "Velvet linesheets (Style Material Color / Product Name / Sizes columns).",
@@ -2375,6 +2405,30 @@ def _looks_like_code(values):
     return code >= len(vals) / 2
 
 
+def price_pair_labels(rows, header_row, labels):
+    """Two columns both called just 'USD' (Saint Laurent price lists, codes R1YS / YUSW above): the column with
+    the higher prices is the retail price, the other the wholesale price."""
+    labels = list(labels)
+    base = [re.sub(r"\s*\(\d+\)$", "", str(l)).strip().upper() for l in labels]
+    for cur in ("USD", "CAD", "EUR", "GBP", "AUD", "CHF", "JPY", "HKD"):
+        idx_ = [i for i, b in enumerate(base) if b == cur]
+        if len(idx_) != 2:
+            continue
+        a, b = idx_
+        hi = lo = 0
+        for row in rows[header_row:header_row + 400]:
+            va = parse_number(row[a]) if a < len(row) else None
+            vb = parse_number(row[b]) if b < len(row) else None
+            if va and vb:
+                hi += va > vb
+                lo += va < vb
+        if not hi and not lo:
+            continue
+        r_, w_ = (a, b) if hi >= lo else (b, a)
+        labels[r_], labels[w_] = f"RETAIL {cur}", f"WHOLESALE {cur}"
+    return labels
+
+
 def profile_result(cfg, ctx, L, progress, stop):
     prof = cfg["profile"]
     path = cfg["path"]
@@ -2385,7 +2439,7 @@ def profile_result(cfg, ctx, L, progress, stop):
     if not hr:
         raise UserError(f"This sheet does not look like a {prof['name']} file (its column names were not found).")
     ws = open_sheet(path, sheet, data_only=True)
-    labels = make_labels(rows_preview[hr - 1])
+    labels = price_pair_labels(rows_preview, hr, make_labels(rows_preview[hr - 1]))
     norms = [norm_header(re.sub(r"\s*\(\d+\)$", "", l)) for l in labels]
     col = {}
     for i, n_ in reversed(list(enumerate(norms))):
@@ -2614,8 +2668,12 @@ def profile_result(cfg, ctx, L, progress, stop):
     pic = prof.get("pictures") or {}
     for g in groups.values():
         season = g["season"] or file_season or cfg.get("season", "")
+        season_code = season
         season = apply_season_map(season, sea.get("map"))
-        linesheet = override or linesheet_label(g["linesheet"]) or linesheet_label(title_ls)
+        g_ls = g["linesheet"]
+        if g_ls and prof.get("linesheet_season_prefix") and season_code:   # Saint Laurent: 'FW27 BELTS RP'
+            g_ls = f"{season_code} {g_ls}"
+        linesheet = override or linesheet_label(g_ls) or linesheet_label(title_ls)
         if not linesheet and prof.get("linesheet_pattern") and cfg.get("sheet"):
             linesheet = linesheet_label(prof["linesheet_pattern"].replace("{season}", season or "").replace(
                 "{sheet}", clean_text(cfg["sheet"])).replace(" - -", " -").strip(" -"))
@@ -2653,6 +2711,8 @@ def profile_result(cfg, ctx, L, progress, stop):
                 vals[h] = format_date(d_until, cfg.get("date_format", "EXCEL"))
             else:
                 vals[h] = g["values"].get(h)
+            if c.get("ignore") and str(vals.get(h) or "").strip().upper() in c["ignore"]:
+                vals[h] = None                  # filler values: 'ZNOT APPLICABLE', 'DEFAULT'
             if c.get("usd") and not vals.get(h):
                 vals[h] = 0.01
                 usd_filled += 1
@@ -3324,7 +3384,7 @@ def auto_file_settings(path, profiles):
                     pass
         return st
     h = detect_header_row(rows) if rows else 1
-    labels = make_labels(rows[h - 1]) if rows else []
+    labels = price_pair_labels(rows, h, make_labels(rows[h - 1])) if rows else []
     guess = auto_map(labels)
     sc = detect_size_columns(labels)
     st.update(header_row=h, labels=labels, mapping={k: guess.get(k) for k, _ in MAP_FIELDS},
@@ -4486,7 +4546,7 @@ def run_update(cfg, log, progress, stop):
             if not urows:
                 continue
             uh = detect_header_row(urows)
-            ulabels = make_labels(urows[uh - 1])
+            ulabels = price_pair_labels(urows, uh, make_labels(urows[uh - 1]))
             unorms = [norm_header(re.sub(r"\s*\(\d+\)$", "", l)) for l in ulabels]
             body = urows[uh:]
             # which column holds the style numbers? the one whose values match the data file best
