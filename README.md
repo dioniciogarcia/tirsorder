@@ -16,7 +16,14 @@ GitHub compiles the program by itself every time it changes. Download the newest
 
 ### How a new version is published
 1. Change `nuorder_client.py` and raise `APP_VERSION` (for example 3.5 → 3.6).
-2. Add a `### Version 3.22 - Saint Laurent collection files
+2. Add a `### Version 3.23 - Linesheet Manager
+- "Linesheet Updater" is now "Linesheet Manager", with three choices at the top:
+  - Update a linesheet with the brand's changes (as before).
+  - Cross-check a cleaned file with portal Data Exports: one file with sheet 1 "Existing styles (update)" (the portal rows with their _id, everything that differs updated and highlighted yellow - linesheet name, season, prices ...), sheet 2 "New styles" in the same format (move it to the first place and upload it next) and sheet 3 "Backup existing".
+  - Archive styles: every style of the Data Export(s) gets archived = Y and "_[ARCHIVED]" added to Color and brand_id (black -> black_[ARCHIVED]); one file per export, with a Backup sheet.
+- The result file opens automatically in every mode.
+
+### Version 3.22 - Saint Laurent collection files
 - New "Saint Laurent (collection file)" data type for the W HB / W MINI BAGS / W SLG ... collection files. The price lists are now shown as "Saint Laurent (price list)".
 - STYLE NUMBER = STYLE CODE, NAME and DESCRIPTION = STYLE DESCRIPTION, COLOR = COLOR DESCRIPTION, COLOR CODE, DIVISION = PRODUCT CATEGORY, CATEGORY = FUNCTION (or MACRO FUNCTION), SUBCATEGORY = MICRO FUNCTION, COLLECTION NAME = LINE, FABRIC DESCRIPTION / FABRIC CODE = MATERIAL, HARDWARE = GALVA, GARMENT MEASUREMENTS = dimensions, RETAIL USD = $, SIZE 1 = OS, SEASON from the file name (FA27 -> FALL 2027), BRAND_ID = CONCATEN 1_COLOR (as in the NuORDER export), SKETCH pictures saved as BRAND_ID_01.
 - The collection files have no wholesale price: run the Linesheet Updater (Pricing only) with the Saint Laurent price list to fill WHOLESALE USD.
@@ -112,7 +119,7 @@ To try the program without building the .exe, double-click `Run_NuORDER_Client_w
 
 ## What it does
 
-- **Linesheet Updater**: applies a brand's update file (prices, style numbers, names, season, dates, sizes, UPCs…) to a processed file or NuORDER data export, highlighting only the changed cells.
+- **Linesheet Manager** (formerly Linesheet Updater): applies a brand's update file (prices, style numbers, names, season, dates, sizes, UPCs…) to a processed file or NuORDER data export, highlighting only the changed cells.
 - **Image Renaming**: matches a folder of images to the products of a file and copies them renamed (`BRAND_ID_01`, `_02`…) and resized.
 - **MaxMara PDF**: pulls the product pictures out of MaxMara's PDF catalogs (one JPG per product code starting with MML, saved as CODE.jpg), ready for the Image Renaming page.
 - **History**: every run, with a saved copy of each cleaned data file.

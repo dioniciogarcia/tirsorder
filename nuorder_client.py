@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.22"
+APP_VERSION = "3.23"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -4539,6 +4539,234 @@ def _values_differ(old, new):
     return clean_text(old) != clean_text(new)
 
 
+# ----------------------------------------------------------------------
+#  LINESHEET MANAGER: cross-check with the portal / archive styles
+# ----------------------------------------------------------------------
+_PORTAL_KEEP = {"_id", "sort", "created_on", "archived", "disabled", "cancelled", "media", "banners",
+                "exempt from order surcharge"}
+_XFILL_CHANGED = PatternFill("solid", fgColor="FFFF00")
+_XFILL_BACKUP = PatternFill("solid", fgColor="BDD7EE")
+ARCHIVE_TAG = "_[ARCHIVED]"
+
+
+def _table_rows(path, L=None):
+    """All rows of the first sheet (header on row 1) as (header list, list of dicts)."""
+    sheets = list_sheets(path)
+    rows = read_preview(path, sheets[0] if sheets else None, max_rows=10 ** 7)
+    rows = [r for r in rows if any(not is_blank(v) for v in r)]
+    if not rows:
+        return [], []
+    h = detect_header_row(rows[:60])
+    head = [str(v).strip() if not is_blank(v) else f"Column {i + 1}" for i, v in enumerate(rows[h - 1])]
+    out = []
+    for r in rows[h:]:
+        out.append({head[i]: r[i] for i in range(min(len(head), len(r)))})
+    return head, out
+
+
+def _xn(v):
+    return re.sub(r"\s+", " ", str(v if v is not None else "").replace("​", "")).strip().upper()
+
+
+def _xsame(a, b):
+    try:
+        return float(a) == float(b)
+    except (TypeError, ValueError):
+        return _xn(a) == _xn(b)
+
+
+def _xclean(v):
+    if isinstance(v, str):
+        v = re.sub(r"\s+", " ", v.replace("​", "")).strip()
+    return v
+
+
+def _bold_header(ws):
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    ws.freeze_panes = "B2"
+
+
+def run_crosscheck(cfg, log, progress, stop):
+    """Cleaned file + portal export(s) -> one file: sheet 1 = existing styles (portal rows with _id, updated),
+    sheet 2 = new styles (same columns), sheet 3 = backup of the existing styles."""
+    lines = []
+
+    def L(m):
+        lines.append(m)
+        log(m)
+    L(f"=== {APP_NAME} {APP_VERSION} - Linesheet Manager: cross-check with the portal ===")
+    chead, clean = _table_rows(cfg["data_path"])
+    if not clean:
+        raise UserError("The cleaned file has no rows.")
+    L(f"Cleaned file: {os.path.basename(cfg['data_path'])}  -  {len(clean)} products")
+    head, portal = None, []
+    for i, f in enumerate(cfg["export_paths"], 1):
+        if stop.is_set():
+            raise UserError("Stopped by user.")
+        progress(int(60 * i / max(len(cfg["export_paths"]), 1)), 100)
+        h, rows = _table_rows(f)
+        if "_id" not in h:
+            raise UserError(f"{os.path.basename(f)} is not a NuORDER Data Export (no _id column).")
+        if head is None or len(h) > len(head):
+            head = h
+        portal += rows
+        L(f"Portal export: {os.path.basename(f)}  -  {len(rows)} products")
+    norm_head = {norm_header(h): h for h in head}
+    col_map = []                                   # (cleaned column, export column)
+    not_in_portal = []
+    for c in chead:
+        e = norm_head.get(norm_header(c))
+        if e and e.lower() not in _PORTAL_KEEP:
+            col_map.append((c, e))
+        elif c.upper() not in ("SIZES",):
+            not_in_portal.append(c)
+    if not_in_portal:
+        L("Columns of the cleaned file that the portal export does not have (left out): " + ", ".join(not_in_portal))
+    bid_c = next((c for c, e in col_map if e.lower() == "brand_id"), None)
+    sty_c = next((c for c, e in col_map if norm_header(e) == "style number"), None)
+    col_c = next((c for c, e in col_map if norm_header(e) == "color"), None)
+    if not bid_c and not (sty_c and col_c):
+        raise UserError("The cleaned file needs a BRAND_ID column (or STYLE NUMBER and COLOR) to find the products.")
+    divs = [str(d.get("Division")) for d in portal if d.get("Division")]
+    lower_div = bool(divs) and sum(1 for v in divs if v == v.lower()) >= 0.8 * len(divs)
+    by_bid = {_xn(d.get("brand_id")): d for d in portal if d.get("brand_id")}
+    by_sc = {}
+    for d in portal:
+        by_sc.setdefault((_xn(d.get("Style Number")), _xn(d.get("Color"))), []).append(d)
+    existing, new, seasons = [], [], {}
+    for r in clean:
+        d = by_bid.get(_xn(r.get(bid_c))) if bid_c else None
+        if d is None and not bid_c:
+            cands = by_sc.get((_xn(r.get(sty_c)), _xn(r.get(col_c))), [])
+            d = cands[0] if len(cands) == 1 else None
+        if d is None:
+            new.append(r)
+            continue
+        row, changed = dict(d), []
+        for c, e in col_map:
+            v = _xclean(r.get(c))
+            if v is None or v == "":
+                continue                            # never erase portal data
+            if norm_header(e) == "division" and lower_div and isinstance(v, str):
+                v = v.lower()
+            if not _xsame(v, d.get(e)):
+                row[e] = v
+                changed.append(e)
+        existing.append((d, row, changed))
+        key = f"{d.get('Season') or '-'}  |  {d.get('Linesheet Name') or '-'}"
+        seasons[key] = seasons.get(key, 0) + 1
+    progress(80, 100)
+    wb = Workbook()
+    s1 = wb.active
+    s1.title = "Existing styles (update)"
+    s2 = wb.create_sheet("New styles")
+    s3 = wb.create_sheet("Backup existing")
+    for ws in (s1, s2, s3):
+        ws.append(head)
+    changed_cols, n_cells = set(), 0
+    for d, row, changed in existing:
+        s1.append([row.get(h) for h in head])
+        s3.append([d.get(h) for h in head])
+        for e in changed:
+            s1.cell(s1.max_row, head.index(e) + 1).fill = _XFILL_CHANGED
+        changed_cols.update(changed)
+        n_cells += len(changed)
+    for r in new:
+        row = {e: _xclean(r.get(c)) for c, e in col_map}
+        if lower_div and isinstance(row.get("Division"), str):
+            row["Division"] = row["Division"].lower()
+        for k in ("archived", "disabled", "cancelled", "exempt from order surcharge"):
+            if k in head:
+                row[k] = "N"
+        s2.append([row.get(h) for h in head])
+    for e in changed_cols:
+        c = head.index(e) + 1
+        for r_ in range(1, s3.max_row + 1):
+            s3.cell(r_, c).fill = _XFILL_BACKUP
+    for ws in (s1, s2, s3):
+        _bold_header(ws)
+    stem = safe_filename(os.path.splitext(os.path.basename(cfg["data_path"]))[0])
+    out = os.path.join(cfg["out_dir"], f"{stem}_Portal_Upload.xlsx")
+    wb.save(out)
+    progress(100, 100)
+    L("")
+    L(f"Already on the portal: {len(existing)} product(s) -> sheet 1 'Existing styles (update)' "
+      f"({n_cells} cell(s) changed, highlighted yellow).")
+    for k, v in sorted(seasons.items(), key=lambda kv: -kv[1]):
+        L(f"   {v:4d}  now in  {k}")
+    L(f"New to the portal: {len(new)} product(s) -> sheet 2 'New styles' (same columns).")
+    L("Upload sheet 1 first (the portal only reads the first sheet), then move 'New styles' to the first place "
+      "and upload it. 'Backup existing' = the portal data before the update (changed columns in light blue).")
+    L(f"Saved: {out}")
+    return (f"{len(existing)} existing (sheet 1) and {len(new)} new style(s) (sheet 2) in "
+            f"{os.path.basename(out)}."), cfg["out_dir"]
+
+
+def run_archive(cfg, log, progress, stop):
+    """Portal export(s) -> archived = Y, Color and brand_id + '_[ARCHIVED]'. One result file per export."""
+    lines = []
+
+    def L(m):
+        lines.append(m)
+        log(m)
+    L(f"=== {APP_NAME} {APP_VERSION} - Linesheet Manager: archive styles ===")
+    total, outs = 0, []
+    for i, f in enumerate(cfg["export_paths"], 1):
+        if stop.is_set():
+            raise UserError("Stopped by user.")
+        progress(int(100 * (i - 1) / len(cfg["export_paths"])), 100)
+        head, rows = _table_rows(f)
+        low = {h.lower(): h for h in head}
+        if "_id" not in low or "archived" not in low:
+            raise UserError(f"{os.path.basename(f)} is not a NuORDER Data Export (no _id / archived column).")
+        a_c, c_c, b_c = low["archived"], low.get("color"), low.get("brand_id")
+        wb = Workbook()
+        s1 = wb.active
+        s1.title = "NuORDER Item Data"
+        bk = wb.create_sheet("Backup")
+        s1.append(head)
+        bk.append(head)
+        skipped = 0
+        for d in rows:
+            if is_blank(d.get(low["_id"])):
+                continue
+            row = dict(d)
+            changed = []
+            if _xn(d.get(a_c)) != "Y":
+                row[a_c] = "Y"
+                changed.append(a_c)
+            for col in (c_c, b_c):
+                if col:
+                    v = "" if d.get(col) is None else str(d.get(col))
+                    if not v.upper().endswith(ARCHIVE_TAG):
+                        row[col] = (v + ARCHIVE_TAG) if v else ARCHIVE_TAG.lstrip("_")
+                        changed.append(col)
+            if not changed:
+                skipped += 1
+            s1.append([row.get(h) for h in head])
+            bk.append([d.get(h) for h in head])
+            for col in changed:
+                s1.cell(s1.max_row, head.index(col) + 1).fill = _XFILL_CHANGED
+            total += 1
+        for col in (a_c, c_c, b_c):
+            if col:
+                ci = head.index(col) + 1
+                for r_ in range(1, bk.max_row + 1):
+                    bk.cell(r_, ci).fill = _XFILL_BACKUP
+        _bold_header(s1)
+        _bold_header(bk)
+        out = os.path.join(cfg["out_dir"], f"{safe_filename(os.path.splitext(os.path.basename(f))[0])}_ARCHIVED.xlsx")
+        wb.save(out)
+        outs.append(out)
+        L(f"{os.path.basename(f)}: {s1.max_row - 1} style(s) set to archived = Y, color and brand_id + '{ARCHIVE_TAG}'"
+          + (f" ({skipped} were already archived)" if skipped else "") + ".")
+        L(f"   Saved: {out}")
+    progress(100, 100)
+    L("Upload the first sheet ('NuORDER Item Data'); 'Backup' keeps the data as it was (changed columns in light blue).")
+    return f"{total} style(s) archived in {len(outs)} file(s).", cfg["out_dir"]
+
+
 def data_file_columns(path):
     """Column names of a data file (for the 'Pick columns' list in the window)."""
     sheets = list_sheets(path, visible_only=True) or list_sheets(path)
@@ -4557,7 +4785,7 @@ def run_update(cfg, log, progress, stop):
         lines.append(msg)
         log(msg)
 
-    L(f"=== {APP_NAME} {APP_VERSION} - Linesheet Updater ===")
+    L(f"=== {APP_NAME} {APP_VERSION} - Linesheet Manager: update ===")
     L(f"Data file   : {data_path}")
     L(f"What to update: {next(k for k, v in UPDATE_SCOPES.items() if v == scope)}")
     progress(0, 100)
@@ -5517,9 +5745,12 @@ if tk is not None:
         if num:
             step_number(hdr, num).grid(row=0, column=0, rowspan=2, sticky="nw", padx=(0, W(12)))
             col = 1
-        ttk.Label(hdr, text=title, style="CardTitle.TLabel").grid(row=0, column=col, sticky="w")
+        lf._title_lbl = ttk.Label(hdr, text=title, style="CardTitle.TLabel")
+        lf._title_lbl.grid(row=0, column=col, sticky="w")
+        lf._sub_lbl = None
         if sub:
-            ttk.Label(hdr, text=sub, style="CardSub.TLabel").grid(row=1, column=col, sticky="w", pady=(1, 0))
+            lf._sub_lbl = ttk.Label(hdr, text=sub, style="CardSub.TLabel")
+            lf._sub_lbl.grid(row=1, column=col, sticky="w", pady=(1, 0))
         lf.configure(labelwidget=hdr)
         return lf
 
@@ -6519,18 +6750,44 @@ if tk is not None:
             sf.pack(fill="both", expand=True)
             body = sf.inner
 
+            f0 = Card(body, text=" What do you want to do? ", padding=12)
+            f0.pack(fill="x", padx=W(8), pady=(W(14), 0))
+            self.v_mode = tk.StringVar(value="update")
+            for val_, txt_ in (("update", "Update a linesheet with the brand's changes  (prices, styles, UPCs ...)"),
+                               ("cross", "Cross-check a cleaned file with portal Data Exports  (existing styles with _id "
+                                         "+ new styles, ready to upload)"),
+                               ("archive", "Archive styles  (Data Export -> archived = Y, color and brand_id + "
+                                           "_[ARCHIVED])")):
+                ttk.Radiobutton(f0, text=txt_, variable=self.v_mode, value=val_,
+                                command=self.show_mode).pack(anchor="w", pady=1)
+
             f1 = Card(body, text=" 1.  Data file / Data Export   —   the linesheet to update ", padding=12)
             f1.pack(fill="x", padx=W(8), pady=(W(14), 0))
+            self.f1 = f1
             self.v_data = tk.StringVar()
             ttk.Entry(f1, textvariable=self.v_data).grid(row=0, column=0, sticky="ew", padx=(0, 6))
             ttk.Button(f1, text="Browse...", command=self.browse_data).grid(row=0, column=1)
-            ttk.Label(f1, text="A NuORDER portal Data Export, or a file this client already processed. It is never "
-                               "overwritten: the result is saved as  <name>_Updated.xlsx.", style="Muted.TLabel"
+            self.v_f1info = tk.StringVar()
+            ttk.Label(f1, textvariable=self.v_f1info, style="Muted.TLabel"
                       ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
             f1.columnconfigure(0, weight=1)
 
+            fx = Card(body, text=" Portal Data Export(s)   —   exported from the NuORDER portal ", padding=12)
+            self.fx = fx
+            bx = ttk.Frame(fx)
+            bx.pack(fill="x")
+            ttk.Button(bx, text="Add exports...", command=self.add_exports).pack(side="left")
+            ttk.Button(bx, text="Remove selected", command=self.remove_export).pack(side="left", padx=6)
+            ttk.Button(bx, text="Clear list", command=lambda: self.lb_exp.delete(0, "end")).pack(side="left")
+            self.lb_exp = tk.Listbox(fx, height=4, selectmode="extended", exportselection=False)
+            self.lb_exp.pack(fill="x", pady=8)
+            self.v_fxinfo = tk.StringVar()
+            ttk.Label(fx, textvariable=self.v_fxinfo, style="Muted.TLabel", wraplength=W(880), justify="left"
+                      ).pack(anchor="w")
+
             f2 = Card(body, text=" 2.  Updated file(s)   —   what the brand sent ", padding=12)
             f2.pack(fill="x", padx=W(8), pady=(W(14), 0))
+            self.f2 = f2
             bf = ttk.Frame(f2)
             bf.pack(fill="x")
             ttk.Button(bf, text="Add files...", command=self.add_updates).pack(side="left")
@@ -6544,6 +6801,7 @@ if tk is not None:
 
             f3 = Card(body, text=" 3.  What should be updated?   (optional) ", padding=12)
             f3.pack(fill="x", padx=W(8), pady=(W(14), 0))
+            self.f3 = f3
             self.v_scope = tk.StringVar(value=list(UPDATE_SCOPES)[0])
             cb = ttk.Combobox(f3, textvariable=self.v_scope, state="readonly", width=24, values=list(UPDATE_SCOPES))
             cb.grid(row=0, column=0, sticky="w")
@@ -6553,19 +6811,75 @@ if tk is not None:
             ttk.Label(f3, text="Tip: for a price list, choose 'Pricing only' so its other columns (descriptions, departments ...) "
                                "are not copied over.", style="Muted.TLabel").grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
-            f4 = Card(body, text=" 4.  Where to save ", padding=12)
+            f4 = Card(body, text=" Where to save ", padding=12)
             f4.pack(fill="x", padx=W(8), pady=(W(14), 0))
+            self.f4 = f4
             self.v_out = tk.StringVar()
             ttk.Label(f4, text="Save in this folder:").grid(row=0, column=0, sticky="w")
             ttk.Entry(f4, textvariable=self.v_out).grid(row=0, column=1, sticky="ew", padx=6)
             ttk.Button(f4, text="Browse...", command=self.browse_out).grid(row=0, column=2)
-            ttk.Label(f4, text="Results: <name>_Updated.xlsx (changed cells highlighted yellow) and <name>_Changes.xlsx "
-                               "(every change, rows not found, column pairing).", style="Muted.TLabel"
+            self.v_f4info = tk.StringVar()
+            ttk.Label(f4, textvariable=self.v_f4info, style="Muted.TLabel", wraplength=W(880), justify="left"
                       ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
             f4.columnconfigure(1, weight=1)
             self.build_run_area(body)
+            self.show_mode()
+
+        # ---- modes ----
+        def show_mode(self):
+            m = self.v_mode.get()
+            for c in (self.f1, self.fx, self.f2, self.f3):
+                c._outer.pack_forget()
+            want = {"update": (self.f1, self.f2, self.f3), "cross": (self.f1, self.fx), "archive": (self.fx,)}[m]
+            for c in want:
+                c._outer.pack(fill="x", padx=W(8), pady=(W(14), 0), before=self.f4._outer)
+            titles = {"update": ("Data file / Data Export", "The linesheet to update"),
+                      "cross": ("Cleaned file", "The file made by this program, ready to upload")}
+            if m in titles and getattr(self.f1, "_title_lbl", None):
+                self.f1._title_lbl.configure(text=titles[m][0])
+                if self.f1._sub_lbl:
+                    self.f1._sub_lbl.configure(text=titles[m][1])
+            self.v_f1info.set({
+                "update": "A NuORDER portal Data Export, or a file this client already processed. It is never "
+                          "overwritten: the result is saved as  <name>_Updated.xlsx.",
+                "cross": "Its products are looked up in the portal exports below: the ones already on the portal go to "
+                         "sheet 1 with their _id, the new ones to sheet 2."}.get(m, ""))
+            self.v_fxinfo.set({
+                "cross": "Add ALL the portal exports of the brand (the portal splits big exports into several files). "
+                         "Products are found by brand_id (or Style Number + Color).",
+                "archive": "Every style in these exports is archived: archived N -> Y, Color and brand_id get "
+                           "_[ARCHIVED] at the end (black -> black_[ARCHIVED]). Export only the styles to archive."
+            }.get(m, ""))
+            self.v_f4info.set({
+                "update": "Results: <name>_Updated.xlsx (changed cells highlighted yellow, 'Backup' sheet with the old "
+                          "data) and <name>_Changes.xlsx (every change, rows not found, column pairing).",
+                "cross": "Result: <name>_Portal_Upload.xlsx - sheet 1 'Existing styles (update)' with the portal _id "
+                         "(upload it first), sheet 2 'New styles' in the same format (move it to the first place and "
+                         "upload it next), sheet 3 'Backup existing'.",
+                "archive": "Result: <export name>_ARCHIVED.xlsx for every export (changes in yellow, 'Backup' sheet)."
+            }[m])
+            if hasattr(self, "status"):
+                self.status.set("Ready.")
+
+        def add_exports(self):
+            paths = filedialog.askopenfilenames(title="Choose the portal Data Export(s)",
+                                                filetypes=[("Excel / CSV", "*.xlsx *.xlsm *.csv"), ("All files", "*.*")])
+            have = set(self.lb_exp.get(0, "end"))
+            for p in paths:
+                if p not in have:
+                    self.lb_exp.insert("end", p)
+            if paths and not self.v_out.get():
+                self.v_out.set(os.path.dirname(paths[0]))
+
+        def remove_export(self):
+            for i in reversed(self.lb_exp.curselection()):
+                self.lb_exp.delete(i)
 
         def badge_text(self):
+            if self.v_mode.get() != "update":
+                n = self.lb_exp.size()
+                lab = {"cross": "cross-check", "archive": "archive"}[self.v_mode.get()]
+                return f"{lab} · {n} export{'s' if n != 1 else ''}" if n else lab
             n = self.lb_upd.size()
             parts = []
             if self.v_data.get().strip():
@@ -6648,6 +6962,21 @@ if tk is not None:
             win.grab_set()
 
         def collect_cfg(self):
+            m = self.v_mode.get()
+            if m in ("cross", "archive"):
+                exps = list(self.lb_exp.get(0, "end"))
+                data = self.v_data.get().strip()
+                if m == "cross" and (not data or not os.path.isfile(data)):
+                    messagebox.showwarning(APP_NAME, "Please choose the cleaned file (section 1).")
+                    return None
+                if not exps:
+                    messagebox.showwarning(APP_NAME, "Please add the portal Data Export(s).")
+                    return None
+                out = self.v_out.get().strip() or os.path.dirname(data or exps[0])
+                if not os.path.isdir(out):
+                    messagebox.showwarning(APP_NAME, "The output folder does not exist.")
+                    return None
+                return dict(mode=m, data_path=data, export_paths=exps, out_dir=out)
             data = self.v_data.get().strip()
             if not data or not os.path.isfile(data):
                 messagebox.showwarning(APP_NAME, "Please choose the Data file / Data Export (section 1).")
@@ -6664,21 +6993,38 @@ if tk is not None:
             if not os.path.isdir(out):
                 messagebox.showwarning(APP_NAME, "The output folder does not exist.")
                 return None
-            return dict(data_path=data, update_paths=ups, scope=scope, custom_cols=self.custom_cols, out_dir=out)
+            return dict(mode="update", data_path=data, update_paths=ups, scope=scope, custom_cols=self.custom_cols,
+                        out_dir=out)
 
         def work(self, cfg, log, progress, stop):
+            self._last_cfg = cfg
+            if cfg.get("mode") == "cross":
+                return run_crosscheck(cfg, log, progress, stop)
+            if cfg.get("mode") == "archive":
+                return run_archive(cfg, log, progress, stop)
             return run_update(cfg, log, progress, stop)
 
         def after_run(self, ok):
-            if ok and self.result_dir:              # open the updated file right away
-                stem = safe_filename(os.path.splitext(os.path.basename(self.v_data.get().strip()))[0])
-                p_ = os.path.join(self.result_dir, f"{stem}_Updated.xlsx")
-                if os.path.isfile(p_):
-                    open_folder(p_)
+            if not (ok and self.result_dir):
+                return
+            cfg = getattr(self, "_last_cfg", {}) or {}
+            m = cfg.get("mode", "update")
+            if m == "archive":                      # open the (first) archived file
+                first = cfg["export_paths"][0]
+                p_ = os.path.join(self.result_dir,
+                                  f"{safe_filename(os.path.splitext(os.path.basename(first))[0])}_ARCHIVED.xlsx")
+            else:
+                stem = safe_filename(os.path.splitext(os.path.basename(cfg.get("data_path", "")))[0])
+                p_ = os.path.join(self.result_dir, f"{stem}_{'Portal_Upload' if m == 'cross' else 'Updated'}.xlsx")
+            if os.path.isfile(p_):
+                open_folder(p_)
 
         def reset(self):
             self.v_data.set("")
             self.lb_upd.delete(0, "end")
+            self.lb_exp.delete(0, "end")
+            self.v_mode.set("update")
+            self.show_mode()
             self.v_scope.set(list(UPDATE_SCOPES)[0])
             self.custom_cols = []
             self.scope_changed()
@@ -7517,7 +7863,7 @@ if tk is not None:
 
     PAGES = [
         ("clean", "▤", "Clean Data & Images", "Brand linesheets  →  NuORDER-ready data and images"),
-        ("upd", "⟳", "Linesheet Updater", "Apply a brand's changes (prices, styles, UPCs ...) to a data file or NuORDER export"),
+        ("upd", "⟳", "Linesheet Manager", "Update a linesheet, cross-check a cleaned file with the portal, archive styles"),
         ("rename", "▣", "Image Renaming", "Match a folder of images to the products and copy them renamed and resized"),
         ("hist", "◷", "History", "Every run, with a saved copy of each cleaned data file"),
         ("settings", "⚙", "Settings", "Program update"),
