@@ -16,7 +16,12 @@ GitHub compiles the program by itself every time it changes. Download the newest
 
 ### How a new version is published
 1. Change `nuorder_client.py` and raise `APP_VERSION` (for example 3.5 → 3.6).
-2. Add a `### Version 3.21 - Majestic Filatures
+2. Add a `### Version 3.22 - Saint Laurent collection files
+- New "Saint Laurent (collection file)" data type for the W HB / W MINI BAGS / W SLG ... collection files. The price lists are now shown as "Saint Laurent (price list)".
+- STYLE NUMBER = STYLE CODE, NAME and DESCRIPTION = STYLE DESCRIPTION, COLOR = COLOR DESCRIPTION, COLOR CODE, DIVISION = PRODUCT CATEGORY, CATEGORY = FUNCTION (or MACRO FUNCTION), SUBCATEGORY = MICRO FUNCTION, COLLECTION NAME = LINE, FABRIC DESCRIPTION / FABRIC CODE = MATERIAL, HARDWARE = GALVA, GARMENT MEASUREMENTS = dimensions, RETAIL USD = $, SIZE 1 = OS, SEASON from the file name (FA27 -> FALL 2027), BRAND_ID = CONCATEN 1_COLOR (as in the NuORDER export), SKETCH pictures saved as BRAND_ID_01.
+- The collection files have no wholesale price: run the Linesheet Updater (Pricing only) with the Saint Laurent price list to fill WHOLESALE USD.
+
+### Version 3.21 - Majestic Filatures
 - New Majestic Filatures data type (title "MAJESTIC FILATURES - ... LINE SHEET UPLOAD").
 - Sizes: only the size columns (O/S, 1-5) holding 0 are offered; empty cells are not offered. O/S = OS. Products offered in OS and other sizes are listed in the log to check.
 - Pictures: one picture per style is shared by all its colors (STYLE_COLOR_01 for every color, _02 when a style has two pictures).

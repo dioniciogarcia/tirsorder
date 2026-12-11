@@ -44,7 +44,7 @@ except Exception:  # pragma: no cover - lets the core logic be tested without a 
     tk = None
 
 APP_NAME = "NuORDER Client"
-APP_VERSION = "3.21"
+APP_VERSION = "3.22"
 GITHUB_REPO = "dioniciogarcia/tirsorder"          # where new versions are published (Releases)
 RELEASE_EXE = "NuORDER-Client.exe"                # the program GitHub compiles for every version
 RELEASE_PY = "nuorder_client.py"
@@ -1866,6 +1866,8 @@ _OPT_PRICES = [("WHOLESALE CAD", "Wholesale CAD"), ("RETAIL CAD", "Retail CAD"),
 _USD_W = ["WHOLESALE USD", "WHOLESALE", "WHOLESALE PRICE", "WSP", "WSP USD", "COST", "WHSL USD", "WHSL"]
 _USD_R = ["RETAIL USD", "RETAIL", "RETAIL PRICE", "MSRP", "M.S.R.P.", "US MSRP", "RRP"]
 _SEASON_MAP = {"SS": "SPRING", "FW": "FALL", "AW": "FALL"}
+_SL_SEASON_MAP = {"SS": "SPRING", "SP": "SPRING", "SU": "SUMMER", "FW": "FALL", "AW": "FALL", "FA": "FALL",
+                  "PF": "PRE-FALL", "WI": "WINTER"}
 
 
 def _armani(name, label, detect, key, key_alt, columns, sizes, linesheet_from=("LINESHEET NAME",), photo_only=None):
@@ -2146,7 +2148,7 @@ BUILTIN_PROFILES = {
         "pictures": {"extract": True, "name_from": "BRAND_ID"},
     },
     "Saint Laurent": {
-        "name": "Saint Laurent", "label": "Saint Laurent", "brand": "Saint Laurent", "version": 1,
+        "name": "Saint Laurent", "label": "Saint Laurent (price list)", "brand": "Saint Laurent", "version": 2,
         "description": "Saint Laurent price lists: Status, Style (style + material, e.g. 554465 DTI0W), Line, Description, "
                        "Department, Subdpt and two price columns (RETAIL USD / WHOLESALE USD, or 'USD' twice with the "
                        "codes R1YS / YUSW above).",
@@ -2172,7 +2174,44 @@ BUILTIN_PROFILES = {
             {"header": "BRAND_ID", "code_part": ["STYLE NUMBER", 0, 11, 11]},
         ],
         "sizes": {"mode": "list", "from": []},
-        "season": {"from": "file_name", "map": _SEASON_MAP},
+        "season": {"from": "file_name", "map": _SL_SEASON_MAP},
+        "pictures": {"extract": True, "name_from": "BRAND_ID"},
+    },
+    "Saint Laurent Collection": {
+        "name": "Saint Laurent Collection", "label": "Saint Laurent (collection file)", "brand": "Saint Laurent",
+        "version": 1,
+        "description": "Saint Laurent collection files (W HB, W MINI BAGS, W SLG ...): CONCATEN 1, PRODUCT CATEGORY, "
+                       "SKETCH, GROUP, LINE, STYLE CODE, MACRO FUNCTION, STYLE DESCRIPTION, MATERIAL CODE, COLOR CODE, "
+                       "COLOR DESCRIPTION, GALVA, MATERIAL COMPOSITION / DIMENSIONS, $ (retail).",
+        "detect": {"headers_all": ["STYLE CODE", "STYLE DESCRIPTION", "MATERIAL CODE", "MATERIAL DESCRIPTION",
+                                   "COLOR CODE", "COLOR DESCRIPTION"],
+                   "headers_any": ["CONCATEN 1", "MACRO FUNCTION", "GALVA"]},
+        "row_key": ["STYLE CODE", "MATERIAL CODE", "COLOR CODE"],
+        "columns": [
+            {"header": "LINESHEET NAME", "value": "{linesheet}"},
+            {"header": "STYLE NUMBER", "from": "STYLE CODE"},
+            {"header": "NAME", "from": "STYLE DESCRIPTION"},
+            {"header": "DESCRIPTION", "from": "STYLE DESCRIPTION"},
+            {"header": "COLOR", "from": "COLOR DESCRIPTION"},
+            {"header": "COLOR CODE", "from": "COLOR CODE"},
+            {"header": "DIVISION", "from": "PRODUCT CATEGORY", "optional": True},
+            {"header": "CATEGORY", "from": ["FUNCTION", "MACRO FUNCTION"], "optional": True},
+            {"header": "SUBCATEGORY", "from": "MICRO FUNCTION", "optional": True},
+            {"header": "COLLECTION NAME", "from": "LINE", "optional": True},
+            {"header": "FABRIC DESCRIPTION", "from": "MATERIAL DESCRIPTION"},
+            {"header": "FABRIC CODE", "from": "MATERIAL CODE"},
+            {"header": "HARDWARE", "from": "GALVA", "optional": True},
+            {"header": "GARMENT MEASUREMENTS", "from": "MATERIAL COMPOSITION / DIMENSIONS", "optional": True},
+            {"header": "WHOLESALE USD", "from": ["WHOLESALE USD", "WHSL", "WHOLESALE"] + _USD_W, "number": True,
+             "usd": True, "optional": True},
+            {"header": "RETAIL USD", "from": ["$", "RETAIL USD", "RETAIL"] + _USD_R, "number": True, "usd": True},
+            {"header": "SIZES"},
+            {"header": "SEASON", "value": "{season}"},
+            {"header": "BRAND_ID", "join": [["CONCATEN 1", "CONCATEN STYLE/MAT/COLOR"], "COLOR DESCRIPTION"],
+             "sep": "_"},
+        ],
+        "sizes": {"mode": "list", "from": []},
+        "season": {"from": "file_name", "map": _SL_SEASON_MAP},
         "pictures": {"extract": True, "name_from": "BRAND_ID"},
     },
     "Majestic Filatures": {
